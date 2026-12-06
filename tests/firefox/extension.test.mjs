@@ -126,7 +126,7 @@ async function session(t, run, remoteExtensions = false, signedXpi = process.env
     assert.equal(manifest.name, 'anmerko');
     assert.equal(manifest.version, JSON.parse(await readFile('package.json', 'utf8')).version);
     assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'clipboardWrite']);
-    assert.equal(manifest.host_permissions, undefined);
+    assert.deepEqual(manifest.host_permissions, ['http://127.0.0.1/*', 'http://localhost/*']);
     assert.equal(manifest.browser_specific_settings.gecko.id, FIREFOX_GUID);
     for (const file of (await readdir(extension, { recursive: true, withFileTypes: true })).filter(file => file.isFile())) {
       const path = join(file.parentPath, file.name);
@@ -430,8 +430,10 @@ test('Firefox captures shadow elements, excludes form values, and retains commen
   const prompt = await copiedPrompt();
   assert.match(prompt, /#shadow-demo/); assert.doesNotMatch(prompt, /do-not-export-password|do-not-export-form-draft/);
   await driver.executeScript(() => history.pushState({}, '', '/another-page'));
-  await driver.wait(async () => await count() === 0, 5000);
   const scope = await ui('select');
+  await scope.sendKeys('This page');
+  await scope.sendKeys('\uE007');
+  await driver.wait(async () => await count() === 0, 5000);
   await scope.sendKeys('All pages');
   await scope.sendKeys('\uE007');
   await driver.wait(async () => await count() === 2, 5000);
@@ -473,9 +475,9 @@ test('Firefox native sidebar resizes the page and retains a draft when floated a
   await dockClick('.select');
   assert.equal(await docked("return !root.querySelector('.panel').hidden"), true);
   await driver.findElement(By.id('hero-title')).click();
-  await driver.wait(() => ui('#comment'), 5000);
-  await dockClick('.edit-in-sidebar');
   await driver.wait(() => docked("return !!root.querySelector('#comment')"), 5000);
+  await driver.wait(() => docked("return doc.hasFocus()"), 5000, 'sidebar window receives focus');
+  assert.equal(await docked("return root.activeElement?.id"), 'comment');
   await docked("const field = root.querySelector('#comment'); field.value = 'Firefox dock draft'; field.dispatchEvent(new doc.defaultView.Event('input', {bubbles:true}));");
   await dockClick('.settings-button');
   await dockClick('.theme-option[data-theme="dark"]');

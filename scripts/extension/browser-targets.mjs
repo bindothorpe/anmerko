@@ -1,5 +1,8 @@
 import { parseArgs } from 'node:util';
 
+// Keep the published Firefox identity as the default. A personal or test build
+// can sign under its own AMO account without changing the store identity.
+const firefoxGuid = process.env.ANMERKO_FIREFOX_GUID || 'briefmark@briefmark.app';
 const targets = {
   chromium: { name: 'chromium', label: 'Chrome', outdir: 'dist', syntax: 'chrome142', format: 'esm', archiveSuffix: '' },
   firefox: { name: 'firefox', label: 'Firefox / Android', outdir: 'dist-firefox', syntax: 'firefox142', format: 'iife', archiveSuffix: '-firefox-unsigned' },
@@ -21,6 +24,7 @@ export function browserManifest(source, version, target) {
   if (target.name === 'orion') {
     delete manifest.minimum_chrome_version;
     delete manifest.side_panel;
+    delete manifest.host_permissions;
     manifest.permissions = manifest.permissions.filter(permission => permission !== 'sidePanel');
     manifest.action.default_popup = 'popup.html';
     manifest.background = { scripts: ['background.js'] };
@@ -34,7 +38,7 @@ export function browserManifest(source, version, target) {
     manifest.sidebar_action = { default_panel: 'sidebar.html', default_title: 'anmerko', default_icon: 'icons/48.png', open_at_install: false };
     manifest.background = { scripts: ['background.js'] };
     manifest.browser_specific_settings = {
-      gecko: { id: 'briefmark@briefmark.app', strict_min_version: '142.0', data_collection_permissions: { required: ['none'] } },
+      gecko: { id: firefoxGuid, strict_min_version: '142.0', data_collection_permissions: { required: ['none'] } },
       gecko_android: { strict_min_version: '142.0' },
     };
   }

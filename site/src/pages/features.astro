@@ -11,7 +11,7 @@ const CLIP_V = 9;
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="What anmerko does: element, screenshot, full-page screenshot, and page comments, optional component hints, and agent-ready exports.">
+  <meta name="description" content="What anmerko does: element, screenshot, full-page screenshot, and page comments, optional component hints, agent-ready exports, and direct send to a local Claude Code session.">
   <link rel="canonical" href="https://anmerko.com/features/">
   <meta property="og:title" content="anmerko — Features">
   <meta property="og:description" content="Point at what should change, add context, and hand your AI agent a clean brief.">
@@ -65,7 +65,7 @@ const CLIP_V = 9;
           <ul>
             <li><strong>Select Element</strong>, then click the target. <strong>Use Parent Element</strong> steps up to the container when the first pick is too narrow.</li>
             <li>Numbered page markers; <strong>Locate</strong> scrolls back to the saved target when the page still matches it.</li>
-            <li>Edit and delete from the comment card; drafts survive moving between the floating panel and the sidebar.</li>
+            <li>Edit and delete from the comment card; drafts survive moving between the floating panel and the sidebar. With the sidebar open, a new element comment opens its editor there.</li>
           </ul>
           <p><a href="/docs/usage/inline-comments/">Inline comments →</a></p>
         </div>
@@ -142,10 +142,11 @@ const CLIP_V = 9;
       <section aria-labelledby="agent-exports" class="feature-split">
         <div>
           <h2 id="agent-exports">Hand your agent a clean brief</h2>
-          <p>Choose <strong>This page</strong> or <strong>All pages</strong>, then <strong>Copy Prompt</strong> for Markdown with your feedback, page URLs, and captured context — or <strong>Download Markdown + Images</strong> for a ZIP with matching PNGs.</p>
+          <p>Choose <strong>This page</strong> or <strong>All pages</strong> (the default), then <strong>Copy Prompt</strong> for Markdown with your feedback, page URLs, and captured context — or <strong>Download Markdown + Images</strong> for a ZIP with matching PNGs.</p>
           <ul>
-            <li>Customizable prompt preamble under <a href="/docs/settings/#prompt-preamble">Settings</a>.</li>
-            <li>See a <a href="/docs/example-prompt/">real example prompt</a> exported from Salad Recipe Finder.</li>
+            <li><strong>Send to Agent</strong> copies the prompt, injects it into a running Claude Code CLI session through an optional local bridge, and deletes the sent comments only after the bridge accepts them. Run <code>npm run agent:bridge</code> and save its URL and token under <a href="/docs/settings/#agent-bridge">Settings → Agent Bridge</a>.</li>
+            <li>The bridge stays on <code>127.0.0.1</code>. Screenshot images still need the ZIP; a failed send keeps your comments.</li>
+            <li>Customizable prompt preamble under <a href="/docs/settings/#prompt-preamble">Settings</a>; see a <a href="/docs/example-prompt/">real example prompt</a> exported from Salad Recipe Finder.</li>
           </ul>
           <p><a href="/docs/send-to-your-agent/">Send to your agent →</a></p>
         </div>
@@ -157,7 +158,7 @@ const CLIP_V = 9;
       </section>
       <section aria-labelledby="private-by-default">
         <h2 id="private-by-default">Private by default</h2>
-        <p>No network requests, analytics, AI calls, or cloud sync. Comments, crops, and settings stay in your browser profile until you delete them — and nothing is shared until you copy or download it.</p>
+        <p>No remote network requests, analytics, AI calls, or cloud sync. Comments, crops, and settings stay in your browser profile until you delete them — and nothing is shared until you copy, download, or explicitly send it. <strong>Send to Agent</strong> contacts only your configured local bridge on <code>127.0.0.1</code>.</p>
         <p><a href="/docs/privacy/">Privacy and limitations →</a></p>
       </section>
     </div>

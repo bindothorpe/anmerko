@@ -54,8 +54,14 @@ test('Chrome reloads new code without changing the ID, permissions, or saved dat
   });
   const outdir = resolve(root, 'extension');
   await cp('dist', outdir, {recursive:true});
-  const manifest = await readFile(resolve(outdir, 'manifest.json'), 'utf8');
-  const currentVersion = JSON.parse(manifest).version;
+  // A headless unpacked profile cannot grant the optional loopback host
+  // permission, and an ungranted host permission blocks the helper's localhost
+  // acknowledgement. Strip it from this update-mechanics copy only.
+  const manifest = JSON.parse(await readFile(resolve(outdir, 'manifest.json'), 'utf8'));
+  delete manifest.host_permissions;
+  const manifestText = JSON.stringify(manifest, null, 2) + '\n';
+  await writeFile(resolve(outdir, 'manifest.json'), manifestText);
+  const currentVersion = manifest.version;
   context = await chromium.launchPersistentContext(resolve(root,'profile'), {
     channel:'chromium', headless:true,
     args:[`--disable-extensions-except=${outdir}`,`--load-extension=${outdir}`],
@@ -93,7 +99,7 @@ test('Chrome reloads new code without changing the ID, permissions, or saved dat
       throw error;
     }
     finally { session.cancel(); }
-    assert.equal(await readFile(resolve(outdir, 'manifest.json'), 'utf8'), manifest);
+    assert.equal(await readFile(resolve(outdir, 'manifest.json'), 'utf8'), manifestText);
   }
   const active = context.serviceWorkers().find(worker => new URL(worker.url()).host === extensionId);
   const stored = await active.evaluate(() => chrome.storage.local.get(['anmerko:prompt-preamble','installer-test-note']));

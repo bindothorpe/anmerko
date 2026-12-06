@@ -8,7 +8,7 @@ Use an inline comment when your feedback applies to a heading, button, image, fo
 1. Open the website and activate anmerko from your browser's toolbar or Extensions menu.
 2. Choose **Select Element**, then click the target. Press **Esc** or choose **Cancel Selection** to cancel.
 3. If the selected element is too narrow, choose **Use Parent Element** to select its container.
-4. Write your feedback and choose **Save**, or press **Ctrl/⌘ + Enter**. **Edit in Sidebar** moves the editor from the page into the sidebar.
+4. Write your feedback and choose **Save**, or press **Ctrl/⌘ + Enter**. When the sidebar is open, selecting an element opens the editor there automatically. Otherwise the editor appears over the page; **Edit in Sidebar** moves it into the sidebar.
 
 anmerko saves context such as the element type, selector, visible text, accessible label, and viewport size. This helps your agent identify the target when you [send the feedback](/docs/send-to-your-agent/).
 

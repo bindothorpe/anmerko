@@ -7,8 +7,8 @@ This is ready-to-enter draft copy for the existing Chrome Web Store and Firefox 
 | Field | Copy |
 | --- | --- |
 | Product name | anmerko |
-| Short description | Attach comments to webpage elements and copy them as an AI prompt. |
-| Firefox summary | Mark up websites with element comments, screenshot comments, and page-wide feedback. Copy a structured prompt or export your feedback for an AI agent. |
+| Short description | Attach comments to webpage elements and copy or send them as an AI prompt. |
+| Firefox summary | Mark up websites with element comments, screenshot comments, and page-wide feedback. Copy or export a structured prompt, or send it to a local Claude Code session. |
 | Single purpose | Collect feedback about a webpage and prepare that feedback for the user to share with an AI agent. |
 | Homepage | `https://anmerko.com` |
 | Support | `https://anmerko.com/support/` |
@@ -19,19 +19,20 @@ This is ready-to-enter draft copy for the existing Chrome Web Store and Firefox 
 
 Turn website feedback into a clear brief for your AI agent.
 
-With anmerko, you can attach comments to webpage elements, capture a region or the full page and comment on the image, or leave feedback about the whole page. Review your notes, copy a structured prompt, or export your feedback with its screenshots.
+With anmerko, you can attach comments to webpage elements, capture a region or the full page and comment on the image, or leave feedback about the whole page. Review your notes, copy a structured prompt, export your feedback with its screenshots, or send the prompt to a running local Claude Code session.
 
 - Point to the element that needs attention.
 - Add screenshot comments when visual context matters.
 - Collect page-wide feedback alongside specific comments.
 - Keep comments and settings in your browser profile until you delete them.
-- Share only when you choose to copy or export.
+- Share only when you choose to copy, export, or send.
+- Send to Agent uses an optional local bridge on `127.0.0.1`; screenshots still use the ZIP export.
 
 ## Reviewer fields
 
-**Product note:** anmerko stores feedback locally and shares it only through explicit copy or export actions. The package, documentation, listing assets, and support URLs use the current product name. No new permissions are requested.
+**Product note:** anmerko stores feedback locally and shares it only through explicit copy, export, or Send to Agent actions. Send to Agent is optional and contacts only a user-run loopback bridge; it is not enabled until the user saves a bridge token. The package adds loopback host permissions for that feature. The package, documentation, listing assets, and support URLs use the current product name.
 
-**Smoke test:** Open a normal HTTPS page. Activate anmerko, save an element comment, capture a region and comment on it, and add page-wide feedback. Inspect the combined prompt, copy or export it, reopen Settings, and follow the support and privacy links in the store listing.
+**Smoke test:** Open a normal HTTPS page. Activate anmerko, save an element comment, capture a region and comment on it, and add page-wide feedback. Inspect the combined prompt, copy or export it, reopen Settings, and follow the support and privacy links in the store listing. Without a configured local bridge, **Send to Agent** prompts for setup and does not send feedback.
 
 **Permissions and privacy:**
 
@@ -40,10 +41,11 @@ With anmerko, you can attach comments to webpage elements, capture a region or t
 | `activeTab` | Access the current website after the user activates the extension. |
 | `scripting` | Add the annotation interface to the activated website. |
 | `storage` | Save comments and settings in the current browser profile. |
-| `clipboardWrite` | Copy the structured prompt when the user chooses Copy Prompt. |
+| `clipboardWrite` | Copy the structured prompt for Copy Prompt and Send to Agent. |
 | `sidePanel` | Open the Chrome or Edge sidebar. |
+| `http://127.0.0.1/*`, `http://localhost/*` | Reach the optional local agent bridge after the user saves its URL and token. |
 
-The extension requests no persistent all-sites permission. It makes no analytics, AI, or cloud-sync requests. Its required Firefox data-collection declaration remains `none` only while that statement matches the submitted package and dashboard answers.
+The extension requests no persistent all-sites permission. Loopback host access is the only host permission and cannot read ordinary websites. It makes no analytics, AI, or cloud-sync requests; the optional local bridge passes an explicitly sent prompt to the user's own Claude Code session. Its required Firefox data-collection declaration remains `none` only while that statement matches the submitted package and dashboard answers.
 
 ## Chrome Web Store entry
 

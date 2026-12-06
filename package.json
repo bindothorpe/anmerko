@@ -14,6 +14,7 @@
     "test:context-fixtures:setup": "node scripts/browsers/setup-component-fixtures.mjs",
     "check": "npm run lint && npm run typecheck && npm run build && npm run test:installer && npm test",
     "demo": "node scripts/browsers/demo.mjs",
+    "agent:bridge": "node scripts/agent/claude-bridge.mjs",
     "package": "npm run build && node scripts/extension/package.mjs",
     "site:build": "astro build --root site && node scripts/site/build-site.mjs && npm run support:build",
     "site:dev": "node scripts/site/serve-site.mjs",

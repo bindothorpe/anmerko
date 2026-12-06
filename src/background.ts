@@ -1,3 +1,4 @@
+import { AGENT_BRIDGE_TOKEN_KEY, AGENT_BRIDGE_URL_KEY, probeAgentBridge, sendToAgentBridge } from './agent-bridge';
 import { activateTab } from './activate';
 import {
   COMPONENT_CONTEXT_KEY,
@@ -59,6 +60,19 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     operation.then(value => respond({ ok: true, value }), error => respond({ ok: false, error: String(error.message || error) }));
     return true;
   };
+  if ((message?.type === 'ANMERKO_AGENT_SEND' || message?.type === 'ANMERKO_AGENT_PROBE') && (fromSidebar || fromPage)) {
+    return reply((async () => {
+      const values = await api.storage.local.get([AGENT_BRIDGE_URL_KEY, AGENT_BRIDGE_TOKEN_KEY]);
+      const config = {
+        url: typeof values[AGENT_BRIDGE_URL_KEY] === 'string' ? values[AGENT_BRIDGE_URL_KEY] as string : '',
+        token: typeof values[AGENT_BRIDGE_TOKEN_KEY] === 'string' ? values[AGENT_BRIDGE_TOKEN_KEY] as string : '',
+      };
+      if (message.type === 'ANMERKO_AGENT_PROBE') return probeAgentBridge(config);
+      if (typeof message.prompt !== 'string' || !message.prompt.trim()) throw new Error('There is no prompt to send.');
+      if (message.prompt.length > 2_000_000) throw new Error('The prompt is too large for the agent bridge.');
+      return sendToAgentBridge(config, message.prompt);
+    })());
+  }
   if (message?.type === 'ANMERKO_CAPTURE_VISIBLE' && fromPage && sender.frameId === 0) {
     return reply((async () => {
       if (capturePending || Date.now() - lastCapture < 600) throw new Error('Wait a moment before taking another screenshot.');

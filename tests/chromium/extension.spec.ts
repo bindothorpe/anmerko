@@ -3,6 +3,8 @@ import { assertElementFeedback } from '../shared/expected-feedback.ts';
 import { sidebar } from '../shared/chromium-sidebar.ts';
 import { test as base, expect, chromium, devices, type BrowserContext, type Page, type Worker } from '@playwright/test';
 import { cp, mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DEFAULT_PROMPT_PREAMBLE, type Note } from '../../src/core';
@@ -23,8 +25,8 @@ const test = base.extend<Fixtures>({
     await cp('dist', extension, { recursive: true });
     const manifest = JSON.parse(await readFile(path.join(extension, 'manifest.json'), 'utf8'));
     // Automation cannot click Chrome's toolbar to grant activeTab. Only the test
-    // copy gets localhost access; all injection/storage code remains production code.
-    manifest.host_permissions = capturePermission ? ['<all_urls>'] : [`${ORIGIN}/*`];
+    // copy gets loopback access; all injection/storage code remains production code.
+    manifest.host_permissions = capturePermission ? ['<all_urls>'] : ['http://127.0.0.1/*', 'http://localhost/*'];
     // Capture tests need all-URLs in their temporary copy because Playwright
     // cannot grant activeTab via the toolbar. Firefox tests use the real gesture.
     manifest.background.service_worker = 'test-bootstrap.js';
@@ -149,6 +151,7 @@ test('comment button bar focuses actions in order, page scope and mixed prompt e
   const other = await context.newPage();
   await other.goto(`${ORIGIN}/pricing`);
   await activate(other);
+  await panel(other).getByLabel('Comment scope').selectOption('page');
   await expect(notes(other)).toHaveCount(0);
   await panel(other).getByLabel('Comment scope').selectOption('all');
   await expect(notes(other)).toHaveCount(2);
@@ -563,6 +566,96 @@ async function comment(page: Page, selector: string, text: string) {
   await expect(notes(page).filter({ hasText: text })).toHaveCount(1);
 }
 
+test('comment scope defaults to All pages across sites', async ({ page, context, activate }) => {
+  await activate(page);
+  await expect(panel(page).getByLabel('Comment scope')).toHaveValue('all');
+  await comment(page, '#hero-title', 'Cross-page default feedback.');
+  const other = await context.newPage();
+  await other.goto(`${ORIGIN}/pricing`);
+  await activate(other);
+  await expect(panel(other).getByLabel('Comment scope')).toHaveValue('all');
+  await expect(notes(other)).toHaveCount(1);
+  await expect(notes(other).first().locator('.page-label')).toHaveText(`${ORIGIN}/`);
+});
+
+async function mockAgentBridge(handler: (request: { authorization?: string; prompt?: string }) => { status: number; body: unknown }) {
+  const requests: Array<{ authorization?: string; prompt?: string }> = [];
+  const server = createServer((request, response) => {
+    const reply = (prompt?: string) => {
+      const result = handler({ authorization: request.headers.authorization, prompt });
+      response.writeHead(result.status, {
+        'access-control-allow-origin': '*',
+        'access-control-allow-headers': 'authorization, content-type',
+        'content-type': 'application/json',
+      });
+      response.end(JSON.stringify(result.body));
+    };
+    if (request.method === 'GET') {
+      reply();
+      return;
+    }
+    let body = '';
+    request.on('data', chunk => { body += chunk; });
+    request.on('end', () => {
+      const prompt = body ? (JSON.parse(body) as { prompt?: string }).prompt : undefined;
+      if (request.method === 'POST') requests.push({ authorization: request.headers.authorization, prompt });
+      reply(prompt);
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    requests,
+    close: () => new Promise<void>(resolve => server.close(() => resolve())),
+  };
+}
+
+test('Send to Agent copies the prompt, injects it, and deletes comments only after success', async ({ page, context, activate }) => {
+  const bridge = await mockAgentBridge(() => ({ status: 200, body: { ok: true, session: { name: 'test-agent', pid: 1 } } }));
+  try {
+    await activate(page);
+    await comment(page, '#hero-title', 'Send this feedback.');
+    await comment(page, '#primary-cta', 'And this one too.');
+    await panel(page).getByRole('button', { name: 'Extension settings' }).click();
+    await panel(page).getByLabel('Bridge URL').fill(bridge.url);
+    await panel(page).getByLabel('Bridge token').fill('test-bridge-token-1234');
+    await panel(page).getByRole('button', { name: 'Save Bridge' }).click();
+    await expect(panel(page).locator('.agent-status')).toContainText('Connected to test-agent');
+    await panel(page).getByRole('button', { name: 'Back', exact: false }).click();
+    await context.grantPermissions(['clipboard-read'], { origin: ORIGIN });
+    await panel(page).getByRole('button', { name: 'Send to Agent', exact: true }).click();
+    await expect(panel(page).locator('.status')).toContainText('Sent to test-agent. Comments deleted.');
+    await expect(notes(page)).toHaveCount(0);
+    expect(bridge.requests).toHaveLength(1);
+    expect(bridge.requests[0].authorization).toBe('Bearer test-bridge-token-1234');
+    expect(bridge.requests[0].prompt).toContain('Send this feedback.');
+    expect(bridge.requests[0].prompt).toContain('And this one too.');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Send this feedback.');
+  } finally {
+    await bridge.close();
+  }
+});
+
+test('Send to Agent keeps comments when the bridge rejects the prompt', async ({ page, activate }) => {
+  const bridge = await mockAgentBridge(() => ({ status: 502, body: { ok: false, error: 'Session unavailable.' } }));
+  try {
+    await activate(page);
+    await comment(page, '#hero-title', 'Do not delete this feedback.');
+    await panel(page).getByRole('button', { name: 'Extension settings' }).click();
+    await panel(page).getByLabel('Bridge URL').fill(bridge.url);
+    await panel(page).getByLabel('Bridge token').fill('test-bridge-token-1234');
+    await panel(page).getByRole('button', { name: 'Save Bridge' }).click();
+    await expect(panel(page).locator('.agent-status')).toContainText('Saved, but');
+    await panel(page).getByRole('button', { name: 'Back', exact: false }).click();
+    await panel(page).getByRole('button', { name: 'Send to Agent', exact: true }).click();
+    await expect(panel(page).locator('.status')).toContainText('Session unavailable.');
+    await expect(notes(page)).toHaveCount(1);
+    expect(bridge.requests).toHaveLength(1);
+  } finally {
+    await bridge.close();
+  }
+});
+
 test('select, persist, copy, edit, delete, and export across pages', async ({ page, context, activate }) => {
   await activate(page);
   await expect(panel(page).getByRole('button', { name: 'Copy Prompt' })).toBeDisabled();
@@ -607,6 +700,7 @@ test('select, persist, copy, edit, delete, and export across pages', async ({ pa
   await expect(notes(page)).toHaveCount(1);
   await page.goto(`${ORIGIN}/pricing`);
   await activate(page);
+  await panel(page).getByLabel('Comment scope').selectOption('page');
   await expect(notes(page)).toHaveCount(0);
   await comment(page, '#hero-title', 'Explain the pricing on this page.');
   await panel(page).getByLabel('Comment scope').selectOption('all');
@@ -670,6 +764,7 @@ test('deleting visible comments needs no copy, matches the split button width, a
   await comment(page, '#hero-title', 'Keep this other page comment.');
   await page.goto(ORIGIN);
   await activate(page);
+  await panel(page).getByLabel('Comment scope').selectOption('page');
   const more = panel(page).getByRole('button', { name: 'More Prompt Options' });
   const menu = panel(page).getByRole('menu', { name: 'Prompt Options' });
   const clear = menu.getByRole('menuitem', { name: 'Delete All Comments', exact: true });
@@ -995,6 +1090,7 @@ test('drafts survive live updates, SPA navigation, and a rejected close', async 
   await expect(panel(page).getByLabel('Comment', { exact: true })).toHaveValue('Keep this unfinished thought.');
   await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
   await expect(panel(page).getByLabel('Comment', { exact: true })).toHaveCount(0);
+  await panel(page).getByLabel('Comment scope').selectOption('page');
   await expect(notes(page)).toHaveCount(0);
   await panel(page).getByLabel('Comment scope').selectOption('all');
   await expect(notes(page)).toHaveCount(1);
@@ -1268,6 +1364,7 @@ test.describe('native desktop docking', () => {
     await page.goto(`${ORIGIN}/pricing`);
     await sidebar(context, page);
     // The reused sidebar can still show the previous page while reconnecting.
+    await dock.evaluate("const scope = root.querySelector('select'); scope.value = 'page'; scope.dispatchEvent(new Event('change'));");
     await expect.poll(() => dock.evaluate("return root.querySelectorAll('.note').length")).toBe(0);
     await dock.evaluate("const scope = root.querySelector('select'); scope.value = 'all'; scope.dispatchEvent(new Event('change'));");
     await expect.poll(() => dock.evaluate("return root.querySelector('.note .selector')?.title")).toBe('#primary-cta');
@@ -1307,7 +1404,7 @@ test.describe('native desktop docking', () => {
     await expect.poll(() => dock.value('#comment')).toBe('Quick element feedback.');
   });
   test.use({ nativeWindow: true });
-  test('a new docked comment opens a focused page editor and returns to the sidebar', async ({ page, context, worker }) => {
+  test('a new docked comment opens a focused sidebar editor', async ({ page, context, worker }) => {
     // Make startup slower than a user's first interaction, as on CI.
     await worker.evaluate(() => {
       const send = chrome.tabs.sendMessage.bind(chrome.tabs);
@@ -1326,45 +1423,19 @@ test.describe('native desktop docking', () => {
     await dock.click('.select');
     await page.bringToFront();
     await page.locator('#hero-title em').click();
-    await expect(panel(page).getByLabel('Comment', { exact: true })).toBeFocused();
-    const originalField = await panel(page).getByLabel('Comment', { exact: true }).elementHandle();
-    await page.keyboard.type('Type immediately after selecting.', { delay: 25 });
-    expect(await originalField!.evaluate(field => field.isConnected)).toBe(true);
-    await expect(panel(page).getByLabel('Comment', { exact: true })).toHaveValue('Type immediately after selecting.');
-    const shade = page.locator('.editor-shade');
-    const cutout = page.locator('.editor-cutout');
-    await expect(shade).toBeVisible();
-    await expect(shade).toHaveCSS('pointer-events', 'none');
-    const matchesTarget = async (selector: string) => {
-      const target = await page.locator(selector).boundingBox();
-      const hole = await cutout.boundingBox();
-      const matches = !!target && !!hole && Object.keys(target).every(key => Math.abs(target[key as keyof typeof target] - hole[key as keyof typeof hole]) < .1);
-      return matches || { target, hole, scrollY: await page.evaluate(() => scrollY) };
-    };
-    await expect.poll(() => matchesTarget('#hero-title em')).toBe(true);
-    await panel(page).getByRole('button', { name: 'Use Parent Element' }).click();
-    await expect.poll(() => matchesTarget('#hero-title')).toBe(true);
-    // Focus and parent selection can already have scrolled the page. Keep the
-    // target on screen so this checks tracking rather than an offscreen cutout.
-    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-    await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
-    const scrollBefore = await page.evaluate(() => scrollY);
-    await page.mouse.move(100, 200);
-    await page.mouse.wheel(0, 80);
-    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(scrollBefore);
-    await expect.poll(() => matchesTarget('#hero-title')).toBe(true);
-    await expect.poll(() => dock.evaluate("return !!root.querySelector('.edit-in-sidebar')")).toBe(true);
-    await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
     await expect(panel(page)).toBeHidden();
-    await expect(shade).toBeHidden();
+    await expect(page.locator('.editor-shade')).toBeHidden();
+    await expect.poll(() => dock.evaluate("return root.activeElement?.id")).toBe('comment');
+    await dock.command('Input.insertText', { text: 'Type immediately after selecting.' });
+    await expect.poll(() => dock.value('#comment')).toBe('Type immediately after selecting.');
+    await dock.click('.save');
     await expect.poll(() => dock.evaluate("return root.querySelector('.note .comment')?.textContent")).toBe('Type immediately after selecting.');
+    await expect(panel(page)).toBeHidden();
     await dock.click('.select');
     await page.locator('#hero-title').click();
-    await expect(panel(page).getByLabel('Comment', { exact: true })).toBeFocused();
-    await expect(shade).toBeVisible();
-    await panel(page).getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(panel(page)).toBeHidden();
-    await expect(shade).toBeHidden();
+    await expect.poll(() => dock.value('#comment')).toBe('');
+    await expect.poll(() => dock.evaluate("return root.activeElement?.id")).toBe('comment');
+    await dock.click('.cancel');
     await expect.poll(() => dock.evaluate("return !root.querySelector('.select').disabled && root.querySelectorAll('.note').length === 1")).toBe(true);
   });
   test('resizes the website and preserves drafts through floating, docking, minimizing, and browser close', async ({ page, context, worker }) => {
@@ -1382,9 +1453,9 @@ test.describe('native desktop docking', () => {
     await dock.click('.select');
     expect(await dock.evaluate("return !root.querySelector('.panel').hidden")).toBe(true);
     await page.locator('#hero-title em').click();
-    await expect(panel(page).getByLabel('Comment', { exact: true })).toBeFocused();
-    await dock.click('.edit-in-sidebar');
+    await expect(panel(page)).toBeHidden();
     await expect.poll(() => dock.value('#comment')).toBe('');
+    await expect.poll(() => dock.evaluate("return root.activeElement?.id")).toBe('comment');
     await dock.evaluate("const field = root.querySelector('#comment'); field.value = 'Keep this draft through every layout.'; field.dispatchEvent(new Event('input', {bubbles:true}));");
     await dock.click('.parent');
     await expect.poll(() => dock.evaluate("return root.querySelector('.editor .note-title')?.textContent")).toBe('Make room for your best work.');
@@ -1439,17 +1510,18 @@ test.describe('native desktop docking', () => {
     await expect.poll(() => dock.evaluate("return root.querySelectorAll('.note').length")).toBe(1);
     const other = await context.newPage();
     await other.goto(`${ORIGIN}/pricing`);
+    await dock.evaluate("const scope = root.querySelector('select'); scope.value = 'page'; scope.dispatchEvent(new Event('change'));");
     await expect.poll(() => dock.evaluate("return root.querySelectorAll('.note').length")).toBe(0);
     await expect.poll(() => dock.evaluate("return !root.querySelector('.select').disabled")).toBe(true);
     await dock.click('.select');
     await other.locator('#hero-title').click();
-    await expect(panel(other).getByLabel('Comment', { exact: true })).toBeFocused();
-    await dock.click('.edit-in-sidebar');
+    await expect(panel(other)).toBeHidden();
     await expect.poll(() => dock.value('#comment')).toBe('');
+    await expect.poll(() => dock.evaluate("return root.activeElement?.id")).toBe('comment');
     await dock.evaluate("const field = root.querySelector('#comment'); field.value = 'Second tab draft'; field.dispatchEvent(new Event('input', {bubbles:true}));");
     await page.bringToFront();
     await expect.poll(() => dock.evaluate("return root.querySelectorAll('.note').length")).toBe(1);
-    expect(await dock.value('#comment')).toBeUndefined();
+    await expect.poll(() => dock.value('#comment')).toBeUndefined();
     await other.bringToFront();
     await expect.poll(() => dock.value('#comment')).toBe('Second tab draft');
   });

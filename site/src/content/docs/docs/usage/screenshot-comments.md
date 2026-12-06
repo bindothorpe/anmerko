@@ -51,6 +51,6 @@ Both are also subject to browser storage limits.
 
 ## Share with your agent
 
-When you [send screenshot feedback to your agent](/docs/send-to-your-agent/), download the ZIP and attach the matching image files separately.
+When you [send screenshot feedback to your agent](/docs/send-to-your-agent/), download the ZIP and attach the matching image files separately. **Send to Agent** sends the prompt text only; it does not transfer the image through the local bridge.
 
 Review each image before sharing. It includes everything visible in the selected region or page, including form values and embedded frames.

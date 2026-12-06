@@ -76,6 +76,9 @@ track; keep its text in sync with the recorded beats when they change.
   is production code — every recorded pixel is the production interface.
 - Captions describe only what just happened; component paths show only names
   the page actually exposed. Never stage a hint that was not captured live.
+- **Send to Agent** is not recorded: the in-site demo cannot reach a local
+  bridge, and a stub bridge would misrepresent the agent connection. The
+  export clip still shows the real prompt-copy flow that precedes it.
 - Keep clips silent and dependency-free: no network calls in the page markup
   beyond same-origin `src`/`poster`.
 

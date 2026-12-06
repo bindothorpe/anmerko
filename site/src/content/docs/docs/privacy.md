@@ -5,9 +5,11 @@ description: What anmerko saves, shares, and can access.
 
 ## Data
 
-The extension makes no network requests. It has no analytics, AI calls, or cloud sync. Saved comments stay in the browser profile until deleted or the extension is removed. Unsaved drafts stay in memory.
+anmerko makes no remote network requests by default. It has no analytics, AI calls, or cloud sync. Saved comments stay in the browser profile until deleted or the extension is removed. Unsaved drafts stay in memory.
 
-anmerko stores comments, page titles/full URLs, selected element context and selectors, confirmed screenshot crops and full-page screenshots, and settings locally. These support annotation, filtering, and export. They are not sent to the developer or used for advertising, sale, or credit decisions. anmerko does not capture full HTML or source files, run an agent, or share automatically.
+Optional **Send to Agent** changes only the destination of an explicit share: after you run the local bridge and save its token, clicking **Send to Agent** posts the prompt to `127.0.0.1` (or `localhost`) on your machine. The bridge passes it to your running Claude Code CLI session; that session may use its normal model connection under your own account. The extension does not contact the developer or another remote service, and it never sends automatically.
+
+anmerko stores comments, page titles/full URLs, selected element context and selectors, confirmed screenshot crops and full-page screenshots, and settings locally. These support annotation, filtering, export, and the optional agent bridge. The bridge URL and token are stored in the browser profile. Comments are not sent to the developer or used for advertising, sale, or credit decisions. anmerko does not capture full HTML or source files, run an agent itself, or share automatically.
 
 Element capture excludes form values and editable text. Other captured text and URLs may still be private; screenshots include all visible pixels within the crop, including form contents. Review exports before sharing.
 
@@ -26,16 +28,19 @@ anmerko’s use of information received from Google APIs follows the [Chrome Web
 | `activeTab` | Access the website after activation |
 | `scripting` | Add annotation controls and, when enabled, inspect bounded component-name metadata on the selected page |
 | `storage` | Save feedback and settings locally |
-| `clipboardWrite` | Copy the requested prompt |
+| `clipboardWrite` | Copy the requested prompt for **Copy Prompt** and **Send to Agent** |
 | `sidePanel` | Open the Chrome or Edge sidebar |
+| `http://127.0.0.1/*`, `http://localhost/*` | Reach the optional local agent bridge after you configure it |
 
-There is no persistent all-sites permission.
+There is no persistent all-sites permission. Loopback host access is the only host permission; it cannot read or change ordinary websites.
 
 ## Limits
 
 anmerko targets Chrome, Edge, and Firefox on desktop, and Edge and Firefox for Android on mobile. Use ordinary HTTP(S) websites; settings, extension stores, PDF viewers, and other protected pages cannot be annotated.
 
 Selection reaches the top document and open shadow roots, not iframes, closed shadow roots, or individual canvas shapes. Screenshots can include their visible pixels. Website changes may break element locating; saved feedback remains available. Floating panels cannot be freely dragged.
+
+**Send to Agent** requires the desktop extension, a local bridge, and a running Claude Code CLI session on the same machine. The bridge accepts prompts only with the token it prints. Screenshot images are not sent through the bridge; use the ZIP download when the agent needs them.
 
 ## Website and demo
 

@@ -1,6 +1,6 @@
 ---
 title: Settings
-description: Choose appearance, component context, deletion confirmation, and a prompt introduction.
+description: Choose appearance, component context, deletion confirmation, the agent bridge, and a prompt introduction.
 ---
 
 Open the gear button in the panel header. Saved settings apply across tabs in this browser profile.
@@ -22,6 +22,19 @@ Choose **Light** (default) or **Dark** for anmerko's panels.
   - Names can reveal application structure. Vue's inferred names may match source filename basenames, although anmerko does not read source files or paths. Review the hint before sharing it.
   - **Remove component hint** removes it from the current draft; Save keeps that change and Cancel discards it. Turning capture off stops new lookups and retains hints already saved with comments.
   - The website demo shows **Requires the extension** because it cannot collect component context. See [component hints](/docs/usage/inline-comments/#component-hints) for framework limits.
+
+## Agent Bridge
+
+**Send to Agent** needs a local bridge between the extension and a running Claude Code CLI session.
+
+- Run `npm run agent:bridge` in the project where Claude Code is running. It prints a local URL and a token.
+- Paste both into **Bridge URL** and **Bridge token**, then choose **Save Bridge**. The status shows the connected session or the error.
+- **Save Bridge** verifies the connection. A failed check still saves the values, so you can start or fix the bridge and retry without re-entering them.
+- The bridge listens only on `127.0.0.1` and stores its token in `~/.anmerko/bridge-token` with owner-only permissions. The token is also saved in this browser profile; remove it from the field and save to stop using the bridge.
+- The extension requests loopback host access for this feature. It does not contact a remote service.
+- The website demo hides this section and cannot use **Send to Agent**.
+
+See [Send to Agent](/docs/send-to-your-agent/#send-to-agent) for the full flow and failure behavior.
 
 ## Prompt Preamble
 

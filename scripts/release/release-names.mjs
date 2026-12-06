@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 export const CURRENT_PRODUCT = 'anmerko';
-export const FIREFOX_GUID = 'briefmark@briefmark.app';
+export const FIREFOX_GUID = process.env.ANMERKO_FIREFOX_GUID || 'briefmark@briefmark.app';
 
 export function releaseArtifacts(version, product = CURRENT_PRODUCT) {
   assert.match(version, /^\d+\.\d+\.\d+$/, 'Expected a three-part release version');

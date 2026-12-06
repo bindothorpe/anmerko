@@ -19,6 +19,18 @@ The page may have changed. Your saved comment and captured text remain available
 
 Download **Markdown + Images**, extract the ZIP, and copy from `comments.md`. Attach the PNGs separately.
 
+## Send to Agent fails or is unavailable
+
+**Send to Agent** needs the desktop extension, a local bridge, and a running Claude Code CLI session on the same machine.
+
+1. In the project directory, run `npm run agent:bridge`. Keep it running.
+2. Open **Settings → Agent Bridge**, paste the printed URL and token, and choose **Save Bridge**.
+3. If the status says the token is incorrect, copy the current token from the bridge terminal. If it says the bridge is unreachable, confirm the bridge is still running and the URL port matches.
+4. If no session is found, start Claude Code in that directory. With several sessions, restart the bridge with `--session <name|id|pid>`.
+5. Unpacked Chrome/Edge installs and Firefox updates can leave the loopback host permission ungranted. Open the extension's details or site-access settings and allow `127.0.0.1` and `localhost`.
+
+A failed send keeps your comments and leaves the prompt on the clipboard. A successful send deletes only the comments that were sent. Screenshot images are not sent through the bridge; use **Download Markdown + Images** when the agent needs them. The website demo cannot use **Send to Agent**.
+
 ## Saving fails
 
 Keep the draft open. Export saved feedback before deleting comments to free storage, then retry. Save successfully before closing or refreshing.

@@ -1,7 +1,8 @@
+import { AGENT_BRIDGE_TOKEN_KEY, AGENT_BRIDGE_URL_KEY, DEFAULT_AGENT_BRIDGE_URL } from './agent-bridge';
 import { closeDock } from './docking';
 import { requestComponentContext } from './component-context-bridge';
 import styles from './panel.css';
-import type { DraftTargetIdentity, Presentation, Runtime } from './runtime';
+import type { AgentBridge, DraftTargetIdentity, Presentation, Runtime } from './runtime';
 
 import { extensionApi } from './platform';
 import type { Store } from './runtime';
@@ -32,6 +33,31 @@ export function extensionStore(): Store {
   };
 }
 
+
+export function extensionAgentBridge(api: ReturnType<typeof extensionApi>): AgentBridge {
+  async function call(message: Record<string, unknown>) {
+    const result = await api.runtime.sendMessage(message).catch(error => ({
+      ok: false, error: String(error instanceof Error ? error.message : error),
+    })) as { ok?: boolean; value?: unknown; error?: string } | undefined;
+    if (!result?.ok) throw new Error(result?.error || 'Could not reach the agent bridge.');
+    return result.value as Awaited<ReturnType<AgentBridge['probe']>>;
+  }
+  return {
+    async read() {
+      const values = await api.storage.local.get([AGENT_BRIDGE_URL_KEY, AGENT_BRIDGE_TOKEN_KEY]);
+      return {
+        url: typeof values[AGENT_BRIDGE_URL_KEY] === 'string' ? values[AGENT_BRIDGE_URL_KEY] as string : DEFAULT_AGENT_BRIDGE_URL,
+        token: typeof values[AGENT_BRIDGE_TOKEN_KEY] === 'string' ? values[AGENT_BRIDGE_TOKEN_KEY] as string : '',
+      };
+    },
+    save: config => api.storage.local.set({
+      [AGENT_BRIDGE_URL_KEY]: config.url,
+      [AGENT_BRIDGE_TOKEN_KEY]: config.token,
+    }),
+    probe: () => call({ type: 'ANMERKO_AGENT_PROBE' }),
+    send: prompt => call({ type: 'ANMERKO_AGENT_SEND', prompt }),
+  };
+}
 
 export function extensionRuntime(onDispose: () => void): Runtime {
   const api = extensionApi();
@@ -138,7 +164,7 @@ export function extensionRuntime(onDispose: () => void): Runtime {
     },
   };
   return {
-    store: extensionStore(), presentation, onDispose,
+    store: extensionStore(), agent: extensionAgentBridge(api), presentation, onDispose,
     settingsLabel: 'Extension settings',
     storageError: 'Could not save or load comments. Keep your draft and try again. If the extension was reloaded, refresh this page.',
     attachStyles(shadow) {

@@ -38,6 +38,9 @@ tasks:
   demo:
     desc: Serve the local example website on port 4173
     cmds: [npm run demo]
+  agent:bridge:
+    desc: Relay Send to Agent prompts into a running Claude Code CLI session
+    cmds: ['npm run agent:bridge -- {{.CLI_ARGS}}']
   package:
     desc: Build and zip the extension for local installation
     cmds: [npm run package]

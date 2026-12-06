@@ -24,6 +24,7 @@ Its local test page is maintained at `tests/fixtures/demo/index.html`.
 | `npm run package:orion` | Build `artifacts/anmerko-<version>-orion.zip` for folder-based installation in Orion on iPhone |
 | `npm run test:desktop -- --browser chrome` | Test installed Chrome with the production manifest |
 | `npm run test:android` | Test release Firefox for Android on a running emulator or device (after `npm run build:firefox`) |
+| `npm run agent:bridge` | Relay **Send to Agent** prompts into a running Claude Code CLI session on loopback |
 | `npm run test:desktop -- --browser chrome --manual` | Open a disposable profile for native UI checks |
 | `node scripts/extension/icons.mjs` | Regenerate extension icons |
 
@@ -71,13 +72,17 @@ Preview: `http://127.0.0.1:4174`. The browser suite uses port 4175. Rebuild afte
 | --- | --- |
 | `src/core.ts` | Element context, stored records, prompt formatting |
 | `src/content.ts` | Shared UI and explicit `mount(runtime)`; no browser/document effects on import |
-| `src/runtime.ts` | Storage, styling, capture, and presentation contracts |
+| `src/agent-bridge.ts` | Agent bridge config validation and loopback HTTP requests |
+| `src/runtime.ts` | Storage, styling, capture, presentation, and agent bridge contracts |
 | `src/extension-content.ts` | Extension entry point, bundled as `content.js` |
-| `src/extension-runtime.ts` | Messaging, storage subscriptions, sidebar connections, authorized capture |
+| `src/extension-runtime.ts` | Messaging, storage subscriptions, sidebar connections, authorized capture, agent bridge messaging |
 | `src/platform.ts` | Browser API adapter |
+| `scripts/agent/claude-bridge.mjs` | Loopback relay that injects a prompt into a running Claude Code session socket |
 | `site/src/scripts/demo-launcher.ts`, `demo-runtime.ts` | Lazy demo loading and an isolated in-memory adapter |
 
 The demo imports the same controller and `src/panel.css` as the extension. Keep one UI implementation; adapters supply capabilities. Demo data survives close/reopen, but reload/navigation clears it. Screenshots require the extension. Use same-origin shadow-root styles under the existing CSP.
+
+**Send to Agent** keeps the extension's only host permission on loopback (`127.0.0.1` and `localhost`). The content controller messages the background worker, which reads the bridge URL/token from storage and POSTs the prompt. `scripts/agent/claude-bridge.mjs` rediscovers the live Claude Code session per request, reads its peer key from `~/.claude/sessions`, and writes the `auth` + `user` NDJSON frames to the session's Unix socket. The socket protocol is versioned (`peerProtocol: 1`) and is not a stable public API; keep the bridge failure-tolerant and do not log prompts. The demo cannot reach loopback, so it hides the feature.
 
 Guard pending saves and drafts before closing. Disposal removes listeners, subscriptions, and timers. Chrome can reuse a sidebar after `pagehide`; keep its controller until explicit disposal or context destruction.
 
@@ -99,6 +104,14 @@ their source and workflow definitions remain. See the
 [reactivation policy](release-process.md#platform-scope).
 
 For Firefox, run `npm run build:firefox`, `npm run package:firefox`, and `npm run test:firefox`. Packaging emits an unsigned ZIP and matching review-source ZIP. The active default reuses the registered add-on ID; it is an opaque package identity and an explicit historical exception. Preserve that GUID and every historical signed baseline unchanged.
+
+A personal or test build can sign under a different AMO account without changing the default store identity:
+
+```sh
+ANMERKO_FIREFOX_GUID=you@example.com npm run firefox:sign
+```
+
+The override applies only to the built manifest and that command's signing check.
 
 | Test setting | Purpose |
 | --- | --- |

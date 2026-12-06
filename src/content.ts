@@ -1,3 +1,4 @@
+import { AGENT_BRIDGE_TOKEN_KEY, AGENT_BRIDGE_URL_KEY, DEFAULT_AGENT_BRIDGE_URL, normalizeAgentBridgeToken, normalizeAgentBridgeUrl } from './agent-bridge';
 import { COMPONENT_CONTEXT_DEFAULT, COMPONENT_CONTEXT_KEY, normalizeComponentContext } from './component-context';
 import { componentContextCapture } from './component-context-capture';
 import { createSupportIcon } from './support-icon';
@@ -35,12 +36,12 @@ export function mount(runtime: Runtime): Controller {
   app.innerHTML = `
     <aside class="panel" aria-label="anmerko feedback panel">
       <header><span class="logo" aria-hidden="true">↗</span><div class="brand">anmerko</div><button class="icon-button settings-button" aria-label="Extension settings" title="Settings" aria-expanded="false" aria-controls="settings"><span data-icon="settings"></span></button><button class="icon-button dock" hidden aria-label="Dock sidebar" title="Dock sidebar"><span data-icon="pin"></span></button><button class="icon-button minimize" aria-label="Minimize comments" title="Minimize comments"><span data-icon="minus"></span></button><button class="icon-button close" aria-label="Close anmerko" title="Close anmerko"><span data-icon="close"></span></button></header>
-      <div class="scope-row"><select aria-label="Comment scope"><option value="page">This page</option><option value="all">All pages</option></select><span class="count">0 comments</span></div>
+      <div class="scope-row"><select aria-label="Comment scope"><option value="all" selected>All pages</option><option value="page">This page</option></select><span class="count">0 comments</span></div>
       <div class="content"><div class="editor-slot"></div><div class="notes"></div></div>
-      <section class="settings" id="settings" aria-label="Extension settings" hidden><div class="settings-heading"><button class="settings-back"><span data-icon="back"></span>Back</button><h1>Settings</h1></div><h2 id="theme-label">Appearance</h2><div class="theme-options" role="group" aria-labelledby="theme-label"><button class="theme-option" data-theme="light" aria-pressed="true"><span data-icon="sun"></span>Light</button><button class="theme-option" data-theme="dark" aria-pressed="false"><span data-icon="moon"></span>Dark</button></div><p class="settings-status" role="status" aria-live="polite"></p><section class="preferences" aria-labelledby="preferences-title"><h2 id="preferences-title">Preferences</h2><div class="preference-row"><span id="confirm-delete-label">Show individual comment deletion confirmation</span><button class="confirm-delete-toggle" role="switch" aria-checked="true" aria-labelledby="confirm-delete-label" disabled><span class="switch-track" aria-hidden="true"></span><span class="switch-value" aria-hidden="true">On</span></button></div><p class="preferences-status" role="status" aria-live="polite"></p><div class="preference-row component-context-preference"><span id="component-context-label">Capture component context</span><button class="component-context-toggle" role="switch" aria-checked="false" aria-labelledby="component-context-label" aria-describedby="component-context-help" disabled><span class="switch-track" aria-hidden="true"></span><span class="switch-value" aria-hidden="true">Off</span></button></div><p class="preference-help" id="component-context-help">Add React, Vue, Angular or Preact component names to new element comments when framework metadata is available, including deployments that retain Vue or Angular debug tools. Names can reveal application structure; Vue names may match source filename basenames. Source paths and files are not read. Review names before sharing. Turning this off leaves saved hints unchanged.</p><p class="component-context-status" role="status" aria-live="polite"></p></section><div class="preamble-settings"><label for="preamble">Prompt Preamble</label><p id="preamble-help">Text before the comments. Markdown supported.</p><textarea id="preamble" rows="7" aria-describedby="preamble-help" spellcheck="false" disabled></textarea><div class="preamble-actions"><button class="primary save-preamble" disabled><span data-icon="save"></span>Save Preamble</button><button class="secondary reset-preamble" disabled><span data-icon="restore"></span>Restore Default</button></div><p class="preamble-status" role="status" aria-live="polite"></p></div></section>
+      <section class="settings" id="settings" aria-label="Extension settings" hidden><div class="settings-heading"><button class="settings-back"><span data-icon="back"></span>Back</button><h1>Settings</h1></div><h2 id="theme-label">Appearance</h2><div class="theme-options" role="group" aria-labelledby="theme-label"><button class="theme-option" data-theme="light" aria-pressed="true"><span data-icon="sun"></span>Light</button><button class="theme-option" data-theme="dark" aria-pressed="false"><span data-icon="moon"></span>Dark</button></div><p class="settings-status" role="status" aria-live="polite"></p><section class="preferences" aria-labelledby="preferences-title"><h2 id="preferences-title">Preferences</h2><div class="preference-row"><span id="confirm-delete-label">Show individual comment deletion confirmation</span><button class="confirm-delete-toggle" role="switch" aria-checked="true" aria-labelledby="confirm-delete-label" disabled><span class="switch-track" aria-hidden="true"></span><span class="switch-value" aria-hidden="true">On</span></button></div><p class="preferences-status" role="status" aria-live="polite"></p><div class="preference-row component-context-preference"><span id="component-context-label">Capture component context</span><button class="component-context-toggle" role="switch" aria-checked="false" aria-labelledby="component-context-label" aria-describedby="component-context-help" disabled><span class="switch-track" aria-hidden="true"></span><span class="switch-value" aria-hidden="true">Off</span></button></div><p class="preference-help" id="component-context-help">Add React, Vue, Angular or Preact component names to new element comments when framework metadata is available, including deployments that retain Vue or Angular debug tools. Names can reveal application structure; Vue names may match source filename basenames. Source paths and files are not read. Review names before sharing. Turning this off leaves saved hints unchanged.</p><p class="component-context-status" role="status" aria-live="polite"></p></section><section class="agent-settings" aria-labelledby="agent-title"><h2 id="agent-title">Agent Bridge</h2><p class="preference-help" id="agent-help">Run <code>npm run agent:bridge</code> in your project, then paste the URL and token it prints. Send to Agent copies the prompt, sends it to your running Claude Code session, and deletes the sent comments.</p><label for="agent-url">Bridge URL</label><input id="agent-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:4319" aria-describedby="agent-help" disabled><label for="agent-token">Bridge token</label><input id="agent-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="agent-help" disabled><div class="agent-actions"><button class="primary save-agent" disabled><span data-icon="save"></span>Save Bridge</button></div><p class="agent-status" role="status" aria-live="polite"></p></section><div class="preamble-settings"><label for="preamble">Prompt Preamble</label><p id="preamble-help">Text before the comments. Markdown supported.</p><textarea id="preamble" rows="7" aria-describedby="preamble-help" spellcheck="false" disabled></textarea><div class="preamble-actions"><button class="primary save-preamble" disabled><span data-icon="save"></span>Save Preamble</button><button class="secondary reset-preamble" disabled><span data-icon="restore"></span>Restore Default</button></div><p class="preamble-status" role="status" aria-live="polite"></p></div></section>
       <p class="status" role="status" aria-live="polite"></p>
       <button class="danger-button clear-copied" hidden><span data-icon="trash"></span>Delete All Comments</button>
-      <footer><section class="intro" role="group" aria-label="Comment Actions"><button class="primary comment-action select" aria-label="Select Element" title="Select Element"><span data-icon="select"></span></button><button class="primary comment-action capture" aria-label="Take Screenshot" title="Take Screenshot"><span data-icon="camera"></span></button><button class="primary comment-action global-comment" aria-label="New Global Comment" title="New Global Comment"><span data-icon="comment-add"></span></button></section><div class="footer-buttons split-button" role="group" aria-label="Prompt Actions"><button class="primary copy split-main" disabled><span data-icon="copy"></span>Copy Prompt</button><button class="primary copy-options split-options" aria-label="More Prompt Options" title="More Prompt Options" aria-haspopup="menu" aria-expanded="false" aria-controls="copy-menu" disabled><span data-icon="chevron"></span></button><div class="copy-menu split-menu" id="copy-menu" role="menu" aria-label="Prompt Options" hidden><button class="danger-button delete-all" role="menuitem" tabindex="-1" aria-disabled="true"><span data-icon="trash"></span>Delete All Comments</button></div></div><button class="text-button download" hidden><span data-icon="download"></span>Download Markdown + Images</button><a class="support-link" href="https://buymeacoffee.com/htxryan" target="_blank" rel="noopener noreferrer" aria-label="Buy me a coffee (opens in new tab)" hidden>Buy me a coffee</a></footer>
+      <footer><section class="intro" role="group" aria-label="Comment Actions"><button class="primary comment-action select" aria-label="Select Element" title="Select Element"><span data-icon="select"></span></button><button class="primary comment-action capture" aria-label="Take Screenshot" title="Take Screenshot"><span data-icon="camera"></span></button><button class="primary comment-action global-comment" aria-label="New Global Comment" title="New Global Comment"><span data-icon="comment-add"></span></button></section><div class="footer-buttons split-button" role="group" aria-label="Prompt Actions"><button class="primary copy split-main" disabled><span data-icon="copy"></span>Copy Prompt</button><button class="primary copy-options split-options" aria-label="More Prompt Options" title="More Prompt Options" aria-haspopup="menu" aria-expanded="false" aria-controls="copy-menu" disabled><span data-icon="chevron"></span></button><div class="copy-menu split-menu" id="copy-menu" role="menu" aria-label="Prompt Options" hidden><button class="danger-button delete-all" role="menuitem" tabindex="-1" aria-disabled="true"><span data-icon="trash"></span>Delete All Comments</button></div></div><button class="secondary send-agent" disabled><span data-icon="send"></span>Send to Agent</button><button class="text-button download" hidden><span data-icon="download"></span>Download Markdown + Images</button><a class="support-link" href="https://buymeacoffee.com/htxryan" target="_blank" rel="noopener noreferrer" aria-label="Buy me a coffee (opens in new tab)" hidden>Buy me a coffee</a></footer>
       <div class="connection-shade" aria-hidden="true" hidden></div>
       <div class="connection-prompt" role="status" tabindex="-1" hidden><span data-icon="connect"></span><p class="connection-instruction">Click anmerko in the browser toolbar to connect this page.</p><p>Browser settings and protected pages cannot be annotated.</p></div>
       <dialog class="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description"><form method="dialog"><h2 id="delete-title">Delete All Comments?</h2><p id="delete-description"></p><div class="dialog-actions"><button class="secondary" value="cancel" autofocus><span data-icon="close"></span>Cancel</button><button class="danger-button" value="delete"><span data-icon="trash"></span><span class="button-label">Delete All Comments</span></button></div></form></dialog>
@@ -74,6 +75,7 @@ export function mount(runtime: Runtime): Controller {
   const settingsStatus = statusMessage($('.settings-status'), abort.signal);
   const preferencesStatus = statusMessage($('.preferences-status'), abort.signal);
   const componentContextStatus = statusMessage($('.component-context-status'), abort.signal);
+  const agentStatus = statusMessage($('.agent-status'), abort.signal);
   let notes: Note[] = [];
   let noteViews: Array<() => void> = [];
   let disposeEditor: (() => void) | undefined;
@@ -111,6 +113,12 @@ export function mount(runtime: Runtime): Controller {
   let componentContextLoading = true;
   let componentContextSaving = false;
   let componentContextVersion = 0;
+  let agentUrl = DEFAULT_AGENT_BRIDGE_URL;
+  let agentToken = '';
+  let agentLoading = true;
+  let agentSaving = false;
+  let agentVersion = 0;
+  let sending = false;
   let deleting = false;
   let connectionWarning = false;
   let captureBusy = false;
@@ -166,6 +174,10 @@ export function mount(runtime: Runtime): Controller {
     $<HTMLButtonElement>('.copy').disabled = !filtered.length || !preambleReady || deleting;
     $('.download').hidden = settings || (!copyFailed && !filtered.some(note => note.screenshot));
     $<HTMLButtonElement>('.download').disabled = !preambleReady;
+    const send = $<HTMLButtonElement>('.send-agent');
+    send.hidden = settings || !runtime.agent;
+    send.disabled = !filtered.length || !preambleReady || deleting || sending;
+    scope.disabled = captureBusy || (native && !url) || sending;
   }
   function commentSignature(list: Note[]) {
     return JSON.stringify(list.map(note => [note.id, note.updatedAt, note.comment]));
@@ -212,6 +224,94 @@ export function mount(runtime: Runtime): Controller {
       }
     } catch { preambleStatus('Could not save your preamble. Your changes are still here. Try again.', { error: true }); }
     finally { preambleSaving = false; renderPreamble(); }
+  }
+  function renderAgent() {
+    if (!runtime.agent) return;
+    const url = $<HTMLInputElement>('#agent-url');
+    const token = $<HTMLInputElement>('#agent-token');
+    if (url.value !== agentUrl) url.value = agentUrl;
+    if (token.value !== agentToken) token.value = agentToken;
+    const disabled = agentLoading || agentSaving;
+    url.disabled = disabled;
+    token.disabled = disabled;
+    $<HTMLButtonElement>('.save-agent').disabled = disabled;
+  }
+  async function loadAgent() {
+    if (!runtime.agent) {
+      agentLoading = false;
+      $('.agent-settings').hidden = true;
+      return;
+    }
+    const version = agentVersion;
+    try {
+      const config = await runtime.agent.read();
+      if (alive && version === agentVersion) {
+        agentUrl = config.url || DEFAULT_AGENT_BRIDGE_URL;
+        agentToken = config.token;
+      }
+    } catch {
+      if (alive && version === agentVersion) agentStatus('Could not load agent bridge settings.', { error: true });
+    } finally {
+      if (alive && version === agentVersion) {
+        agentLoading = false;
+        renderAgent();
+      }
+    }
+  }
+  async function saveAgent() {
+    if (!runtime.agent || agentLoading || agentSaving) return;
+    let url: string;
+    let token: string;
+    const rawToken = $<HTMLInputElement>('#agent-token').value.trim();
+    try {
+      url = normalizeAgentBridgeUrl($<HTMLInputElement>('#agent-url').value);
+      token = rawToken ? normalizeAgentBridgeToken(rawToken) : '';
+    } catch (error) {
+      agentStatus(error instanceof Error ? error.message : 'Check the bridge URL and token.', { error: true });
+      return;
+    }
+    if (!token) {
+      const version = ++agentVersion;
+      agentSaving = true;
+      renderAgent();
+      try {
+        await runtime.agent.save({ url, token });
+        if (!alive || version !== agentVersion) return;
+        agentUrl = url;
+        agentToken = '';
+        agentStatus('Bridge token cleared. Send to Agent is unavailable until you add one.');
+      } catch {
+        if (alive && version === agentVersion) agentStatus('Could not clear agent bridge settings.', { error: true });
+      } finally {
+        agentSaving = false;
+        if (alive && version === agentVersion) renderAgent();
+      }
+      return;
+    }
+    const version = ++agentVersion;
+    agentSaving = true;
+    renderAgent();
+    agentStatus('Saving…', { persistent: true });
+    try {
+      await runtime.agent.save({ url, token });
+      if (!alive || version !== agentVersion) return;
+      agentUrl = url;
+      agentToken = token;
+      agentStatus('Saved. Checking the bridge…', { persistent: true });
+      try {
+        const { session } = await runtime.agent.probe();
+        if (!alive || version !== agentVersion) return;
+        agentStatus(`Connected to ${session.name || 'Claude Code'}${session.cwd ? ` in ${session.cwd}` : ''}.`);
+      } catch (error) {
+        if (!alive || version !== agentVersion) return;
+        agentStatus(`Saved, but ${error instanceof Error ? error.message : 'the bridge is not reachable.'}`, { error: true });
+      }
+    } catch {
+      if (alive && version === agentVersion) agentStatus('Could not save agent bridge settings.', { error: true });
+    } finally {
+      agentSaving = false;
+      if (alive && version === agentVersion) renderAgent();
+    }
   }
   function applyTheme(value: unknown) {
     const theme: Theme = value === 'dark' ? 'dark' : 'light';
@@ -427,7 +527,7 @@ export function mount(runtime: Runtime): Controller {
   }
   async function changeLayout(mode: string) {
     if (captureBusy) { status('Finish or cancel the screenshot first.'); return; }
-    if (saving || preambleSaving || themeSaving || deletionPreferenceSaving || componentContextSaving) { status('Finishing your save…'); return; }
+    if (saving || preambleSaving || themeSaving || deletionPreferenceSaving || componentContextSaving || sending) { status('Finishing your save…'); return; }
     if (integration?.dockViaToolbar && !native && mode === 'dock') {
       setMinimized(false);
       status('Click anmerko in Firefox’s toolbar or Extensions menu to dock this panel.');
@@ -469,7 +569,7 @@ export function mount(runtime: Runtime): Controller {
   let minimizeAnimation: Animation | undefined;
   async function minimize() {
     if (minimizing || captureBusy) return;
-    if (saving || preambleSaving || themeSaving || deletionPreferenceSaving || componentContextSaving) { status('Finishing your save…'); return; }
+    if (saving || preambleSaving || themeSaving || deletionPreferenceSaving || componentContextSaving || sending) { status('Finishing your save…'); return; }
     // Firefox must close its sidebar within the original user gesture.
     if (native && integration?.dockViaToolbar) { await changeLayout('minimized'); return; }
     const panel = $('.panel');
@@ -813,7 +913,17 @@ export function mount(runtime: Runtime): Controller {
     slot.querySelector('.cancel')!.addEventListener('click', () => { if (!saving) { componentCapture.cancel(); draft = null; clearDraftIdentity(); highlighted = null; renderEditor(); drawHighlight(); status(); } });
     renderNotes();
     slot.scrollIntoView({ block: 'nearest' });
-    textarea.focus();
+    if (native) {
+      // The selecting click belongs to the page document. Focusing an input
+      // inside the sidebar does not move browser focus there on its own, so
+      // ask the sidebar window to take focus before focusing the field again
+      // after the remote state has settled.
+      try { window.focus(); } catch {}
+      requestAnimationFrame(() => {
+        if (!alive || !draft || composeOnPage || settings) return;
+        $<HTMLTextAreaElement>('#comment')?.focus({ preventScroll: true });
+      });
+    } else textarea.focus();
     syncState();
   }
   async function commitDraft() {
@@ -896,7 +1006,10 @@ export function mount(runtime: Runtime): Controller {
     draft = { id: createUuid(), pageUrl: pageUrl(), pageTitle: document.title,
       comment: '', element: captureElement(element), createdAt: time, updatedAt: time };
     beginDraftIdentity();
-    composeOnPage = presentation === 'remote' || composingFromMinimized;
+    // When the sidebar is open, keep the editor there instead of opening a
+    // second editor over the page. Minimized quick actions still compose on
+    // the page because there is no visible sidebar editor to focus.
+    composeOnPage = composingFromMinimized;
     setPicking(false);
     highlighted = element;
     drawHighlight();
@@ -1039,7 +1152,8 @@ export function mount(runtime: Runtime): Controller {
   });
   $('.save-preamble').addEventListener('click', () => void savePreamble());
   $('.reset-preamble').addEventListener('click', () => void savePreamble(true));
-  scope.addEventListener('change', () => { status(); renderNotes(); syncState(); });
+  $('.save-agent').addEventListener('click', () => void saveAgent());
+  scope.addEventListener('change', () => { if (sending) return; status(); renderNotes(); syncState(); });
   $('.copy').addEventListener('click', async () => {
     setCopyMenu(false);
     const copied = visibleNotes();
@@ -1058,6 +1172,49 @@ export function mount(runtime: Runtime): Controller {
       copiedComments = null;
       renderPrompt();
       status('Could not copy. Use Download Markdown + Images to export your comments.', true);
+    }
+  });
+  $('.send-agent').addEventListener('click', async () => {
+    setCopyMenu(false);
+    const target = visibleNotes();
+    if (!target.length || !preambleReady || deleting || sending || !runtime.agent) return;
+    if (!agentToken) {
+      try {
+        const config = await runtime.agent.read();
+        agentUrl = config.url || DEFAULT_AGENT_BRIDGE_URL;
+        agentToken = config.token;
+        renderAgent();
+      } catch {}
+    }
+    if (!agentToken) {
+      setSettings(true);
+      agentStatus('Set up the agent bridge before sending.', { error: true });
+      $<HTMLInputElement>('#agent-url').focus();
+      return;
+    }
+    const prompt = buildPrompt(target, preamble);
+    sending = true;
+    renderPrompt();
+    status(`Sending ${target.length} comment${target.length === 1 ? '' : 's'} to the agent…`, false);
+    try {
+      try {
+        await navigator.clipboard.writeText(prompt);
+      } catch {
+        throw new Error('Could not copy the prompt. Your comments were not sent or deleted.');
+      }
+      if (!alive) return;
+      const { session } = await runtime.agent.send(prompt);
+      if (!alive) return;
+      copiedComments = target;
+      await deleteComments(target,
+        `Sent to ${session.name || 'Claude Code'}.${target.some(note => note.screenshot) ? ' Screenshot images were not sent.' : ''} Comments deleted.`,
+        'Prompt sent, but comments changed. Review them and try again.');
+    } catch (error) {
+      if (!alive) return;
+      status(error instanceof Error ? error.message : 'Could not send to the agent.', true);
+    } finally {
+      sending = false;
+      if (alive) renderPrompt();
     }
   });
   const deleteDialog = $<HTMLDialogElement>('.delete-dialog');
@@ -1103,7 +1260,7 @@ export function mount(runtime: Runtime): Controller {
     } catch (error) { if (alive) showError(error); }
     finally { deleting = false; if (alive) renderPrompt(); }
   }
-  async function deleteComments(confirmed: Note[]) {
+  async function deleteComments(confirmed: Note[], successMessage = 'Comments deleted.', changedMessage = 'Comments changed. Review them and try again.') {
     if (deleting || !alive) return;
     deleting = true;
     renderPrompt();
@@ -1116,7 +1273,7 @@ export function mount(runtime: Runtime): Controller {
       if (commentSignature(confirmed) !== commentSignature(current)) {
         copiedComments = null;
         await refresh();
-        status('Comments changed. Review them and try again.');
+        status(changedMessage);
         return;
       }
       const results = await Promise.allSettled(confirmed.map(note => removeNote(store, note.id)));
@@ -1130,7 +1287,7 @@ export function mount(runtime: Runtime): Controller {
       }
       await refresh();
       const failed = results.filter(result => result.status === 'rejected').length;
-      status(failed ? 'Some comments could not be deleted. Try deleting the remaining comments again.' : 'Comments deleted.', !!failed);
+      status(failed ? 'Some comments could not be deleted. Try deleting the remaining comments again.' : successMessage, !!failed);
     } catch (error) { if (alive) showError(error); }
     finally { deleting = false; if (alive) renderPrompt(); }
   }
@@ -1146,6 +1303,7 @@ export function mount(runtime: Runtime): Controller {
     if (changes[CONFIRM_DELETE_KEY]) { ++deletionPreferenceVersion; applyDeletionPreference(changes[CONFIRM_DELETE_KEY].newValue); }
     if (changes[THEME_KEY]) { ++themeVersion; applyTheme(changes[THEME_KEY].newValue); }
     if (changes[PREAMBLE_KEY]) { ++preambleVersion; applyPreamble(changes[PREAMBLE_KEY].newValue); }
+    if (!agentSaving && (changes[AGENT_BRIDGE_URL_KEY] || changes[AGENT_BRIDGE_TOKEN_KEY])) { ++agentVersion; void loadAgent(); }
     if (Object.keys(changes).some(key => key.startsWith(STORAGE_PREFIX))) void refresh();
   });
   // Handles SPA route changes without injecting into the page's JavaScript world.
@@ -1170,7 +1328,7 @@ export function mount(runtime: Runtime): Controller {
   }, 650);
   function close(): boolean {
     if (!alive) return true;
-    if (saving || preambleSaving || themeSaving || deletionPreferenceSaving || componentContextSaving) { setMinimized(false); status('Finishing your save…'); return false; }
+    if (saving || preambleSaving || themeSaving || deletionPreferenceSaving || componentContextSaving || sending) { setMinimized(false); status('Finishing your save…'); return false; }
     if (draft?.comment.trim()) { setMinimized(false); status('Save or cancel your draft before closing.', true); setSettings(false); return false; }
     if (preambleDraft !== null) { setMinimized(false); setSettings(true); status('Save or restore your preamble before closing.', true); return false; }
     if (native) { void changeLayout('closed'); return false; }
@@ -1232,7 +1390,7 @@ export function mount(runtime: Runtime): Controller {
     connectionFailed(error) {
       viewToken = createUuid();
       revision = 0;
-      applyState({ url: '', draft: null, scope: 'page', picking: false, settings: false });
+      applyState({ url: '', draft: null, scope: 'all', picking: false, settings: false });
       $<HTMLButtonElement>('.select').disabled = true;
       $<HTMLButtonElement>('.capture').disabled = true;
       connectionError(error);
@@ -1265,6 +1423,8 @@ export function mount(runtime: Runtime): Controller {
   void loadComponentPreference();
   renderPreamble();
   void loadPreamble();
+  renderAgent();
+  void loadAgent();
   void refresh();
   return controller;
 }

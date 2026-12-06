@@ -1,3 +1,4 @@
+import type { AgentBridgeConfig, AgentBridgeResult } from './agent-bridge';
 import type { ElementContext, Note } from './core';
 import type { ComponentContextV1 } from './component-context';
 
@@ -59,8 +60,16 @@ export interface Presentation {
   connect(controller: Controller, signal: AbortSignal): void;
 }
 
+export interface AgentBridge {
+  read(): Promise<AgentBridgeConfig>;
+  save(config: AgentBridgeConfig): Promise<void>;
+  probe(): Promise<AgentBridgeResult>;
+  send(prompt: string): Promise<AgentBridgeResult>;
+}
+
 export interface Runtime {
   store: Store;
+  agent?: AgentBridge;
   attachStyles(shadow: ShadowRoot, signal: AbortSignal): void | Promise<void>;
   capture?: () => Promise<string>;
   captureUnavailable?: string;

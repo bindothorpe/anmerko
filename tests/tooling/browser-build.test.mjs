@@ -43,7 +43,7 @@ test('browser manifests keep the shared permissions, version, and Firefox identi
   assert.deepEqual(firefox.permissions, ['activeTab', 'scripting', 'storage', 'clipboardWrite']);
   assert.equal(firefox.minimum_chrome_version, undefined);
   assert.equal(firefox.side_panel, undefined);
-  assert.equal(firefox.host_permissions, undefined);
+  assert.deepEqual(firefox.host_permissions, ['http://127.0.0.1/*', 'http://localhost/*']);
   const orion = manifest('orion');
   assert.equal(orion.version, version);
   assert.deepEqual(orion.permissions, ['activeTab', 'scripting', 'storage', 'clipboardWrite']);

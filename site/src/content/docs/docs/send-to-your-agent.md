@@ -1,9 +1,27 @@
 ---
 title: Send to your agent
-description: Copy a Markdown prompt or download it with matching screenshot files.
+description: Copy a Markdown prompt, send it to a local Claude Code session, or download it with matching screenshot files.
 ---
 
-Choose **This page** or **All pages** before sharing. The selected scope controls which comments appear in the prompt and download.
+Choose **This page** or **All pages** before sharing. The selected scope controls which comments appear in the prompt, the direct send, and the download. **All pages** is the default.
+
+## Send to Agent
+
+**Send to Agent** is for desktop users who already run Claude Code (or want to use the same bridge with their own local agent). It copies the prompt, injects it into a running Claude Code CLI session, and deletes the sent comments only after the local bridge accepts them.
+
+1. In the project where you want the agent to work, start Claude Code and run:
+
+   ```sh
+   npm run agent:bridge
+   ```
+
+   The bridge prints a local URL and token. It finds a running session for the current directory by default; use `--session <name|id|pid>` when more than one session is running. The token is stored in `~/.anmerko/bridge-token` with owner-only permissions.
+2. In anmerko, open **Settings → Agent Bridge**, paste the URL and token, and choose **Save Bridge**. The status shows the connected session.
+3. Choose the scope, then choose **Send to Agent**.
+
+The bridge listens only on `127.0.0.1`. The extension sends the prompt to that loopback address; it does not send it to the developer or another remote service. The bridge passes the prompt to your existing Claude Code session, which may then use its normal model connection under your own account.
+
+If copying fails, the prompt is not sent and comments are kept. If the bridge is unavailable or rejects the prompt, the prompt remains on your clipboard and comments are kept, so you can retry. Screenshot images are not sent through the bridge; use the ZIP below when the agent needs them. The website demo cannot use **Send to Agent** because it cannot reach a local bridge.
 
 ## Copy a prompt
 

@@ -15,6 +15,7 @@ const shapes = {
   save: [{tag: 'path', attributes: {d: 'M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8'}}],
   restore: [{tag: 'path', attributes: {d: 'M3 4v6h6M3 10a9 9 0 1 1 1 8'}}],
   copy: [{tag: 'rect', attributes: {x: '8', y: '8', width: '13', height: '13', rx: '2'}}, {tag: 'path', attributes: {d: 'M16 8V3H3v13h5'}}],
+  send: [{tag: 'path', attributes: {d: 'M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z'}}],
   download: [{tag: 'path', attributes: {d: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5'}}],
   comment: [{tag: 'path', attributes: {d: 'M21 14a3 3 0 0 1-3 3H8l-5 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v8Z'}}],
   'comment-add': [{tag: 'path', attributes: {d: 'M21 14a3 3 0 0 1-3 3H8l-5 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v8ZM12 6v8m-4-4h8'}}],

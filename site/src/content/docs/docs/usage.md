@@ -3,7 +3,7 @@ title: Add comments
 description: Organize website feedback by page and choose the right comment type.
 ---
 
-anmerko saves each comment locally in this browser profile with the page URL where you started it. **This page** shows comments for the current page; **All pages** shows comments saved across websites in the profile. The selected scope also controls which comments anmerko copies or downloads.
+anmerko saves each comment locally in this browser profile with the page URL where you started it. **This page** shows comments for the current page; **All pages** shows comments saved across websites in the profile. **All pages** is the default. The selected scope also controls which comments anmerko copies, sends with **Send to Agent**, or downloads.
 
 Changing a URL's query parameters or fragment can show a different set of comments.
 
@@ -23,7 +23,7 @@ Click a numbered page marker to edit its comment. Hover over a comment card or f
 
 ## Manage the panel
 
-**Float panel** overlays the website; **Dock sidebar** returns beside it. **Minimize comments** leaves a reopen button. Layout changes retain drafts while the document stays open; save before refreshing or navigating away.
+**Float panel** overlays the website; **Dock sidebar** returns beside it. **Minimize comments** leaves a reopen button. With the sidebar open, a newly selected element opens its editor in the sidebar. Layout changes retain drafts while the document stays open; save before refreshing or navigating away.
 
 The sidebar follows the active tab. Activate anmerko from the toolbar on each new site to grant access.
 

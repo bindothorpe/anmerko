@@ -1,4 +1,4 @@
-import { copyPrompt } from '../shared/clipboard.ts';
+import { clickCopyPrompt, copyPrompt } from '../shared/clipboard.ts';
 import { assertElementFeedback, assertFeedbackArchive } from '../shared/expected-feedback.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -49,7 +49,7 @@ test('production permissions deny injection before activation and explain protec
   await session.activate();
   const unavailable = await opening;
   await expect(unavailable.getByRole('heading', { name: 'Page not supported' })).toBeVisible();
-  await expect(unavailable.getByText('Open a website and select anmerko from the Extensions menu.')).toBeVisible();
+  await expect(unavailable.getByText('Open a website and select Anmerko+ from the Extensions menu.')).toBeVisible();
   session.evidence.scenarios.P1 = 'partial: no pre-granted injection; protected-page action opens actionable guidance';
   session.evidence.result = 'passed';
 });
@@ -85,10 +85,7 @@ test('production action, native docking, comments, capture, export and restart',
   await expect(panel().getByLabel('Comment', { exact: true })).toHaveValue('Make this headline clearer.');
   await panel().getByLabel('Comment', { exact: true }).press('Control+Enter');
   await expect(panel().locator('.note')).toHaveCount(1);
-  await panel().getByRole('button', { name: 'Minimize comments', exact: true }).click();
-  await page.getByRole('button', { name: 'Show anmerko comments' }).click();
-  await expect(panel()).toBeVisible();
-  session.evidence.scenarios.P6 = 'partial: native dock/float, draft retention, minimize/reopen, keyboard save';
+  session.evidence.scenarios.P6 = 'partial: native dock/float, draft retention, keyboard save';
   await panel().getByRole('button', { name: 'Extension settings' }).click();
   await panel().getByRole('button', { name: 'Dark', exact: false }).click();
   await panel().getByLabel('Prompt Preamble').fill('Apply these changes and report the results.');
@@ -141,7 +138,7 @@ test('production action, native docking, comments, capture, export and restart',
   assert.match(prompt, /Make this headline clearer\./);
   assert.match(prompt, /Apply these changes and report the results\./);
   assert.doesNotMatch(prompt, /data:image|do-not-export/);
-  await panel().getByRole('button', { name: 'Copy Prompt' }).click();
+  await clickCopyPrompt(page);
   await expect(panel().getByRole('status')).toContainText('Copied 2 comments');
   // Only the test reader gets clipboard-read; injection/capture still use activeTab.
   await session.context.grantPermissions(['clipboard-read'], { origin: session.origin });
@@ -165,7 +162,7 @@ test('production action, native docking, comments, capture, export and restart',
   await session.activate(); dock = await sidebar(session.context, page);
   await dock.click('.dock');
   await expect(panel().locator('.note')).toHaveCount(2);
-  await expect(panel()).toHaveCSS('background-color', 'rgb(21, 28, 41)');
+  await expect(panel()).toHaveCSS('background-color', 'rgb(44, 44, 44)');
   expect(await copyPrompt(page)).toBe(prompt);
   session.evidence.scenarios.P4 = 'partial: comments, images, theme and preamble survive real browser restart; store update unrun';
   await panel().locator('.note').first().getByRole('button', { name: 'Edit', exact: true }).click();

@@ -16,7 +16,7 @@ Collect website comments and screenshots, then share them with your AI agent.
 
 ## Get started
 
-**anmerko** is a browser extension for desktop (Chrome, Edge, and Firefox) or mobile (Edge and Firefox for Android, and Edge and Orion for iPhone). It stores feedback locally in your browser. Choose when to copy, export, or send it to a local Claude Code session.
+**anmerko** is a browser extension for desktop (Chrome, Edge, and Firefox) or mobile (Edge and Firefox for Android, and Edge and Orion for iPhone). It stores feedback locally in your browser. Choose when to copy, export, or send it to a local Claude Code or Codex session.
 
 [Install for desktop or mobile browsers](https://anmerko.com/docs/install/) to try it on any website.
 

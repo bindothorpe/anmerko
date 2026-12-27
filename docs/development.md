@@ -24,7 +24,7 @@ Its local test page is maintained at `tests/fixtures/demo/index.html`.
 | `npm run package:orion` | Build `artifacts/anmerko-<version>-orion.zip` for folder-based installation in Orion on iPhone |
 | `npm run test:desktop -- --browser chrome` | Test installed Chrome with the production manifest |
 | `npm run test:android` | Test release Firefox for Android on a running emulator or device (after `npm run build:firefox`) |
-| `npm run agent:bridge` | Relay **Send to Agent** prompts into a running Claude Code CLI session on loopback |
+| `npm run agent:bridge` | Relay **Send to Agent** prompts and stream the running Claude Code session transcript for **Chat** on loopback; add `-- --provider codex` for Codex CLI |
 | `npm run test:desktop -- --browser chrome --manual` | Open a disposable profile for native UI checks |
 | `node scripts/extension/icons.mjs` | Regenerate extension icons |
 
@@ -71,18 +71,27 @@ Preview: `http://127.0.0.1:4174`. The browser suite uses port 4175. Rebuild afte
 | File | Responsibility |
 | --- | --- |
 | `src/core.ts` | Element context, stored records, prompt formatting |
+| `src/chat-markdown.ts` | Safe DOM-only Markdown rendering for Chat messages |
+| `src/chat-diff.ts` | jsdiff-backed unified diff cards and Bash command blocks for Chat tools |
 | `src/content.ts` | Shared UI and explicit `mount(runtime)`; no browser/document effects on import |
-| `src/agent-bridge.ts` | Agent bridge config validation and loopback HTTP requests |
+| `src/agent-bridge.ts` | Agent bridge config validation, loopback HTTP requests, and transcript message normalization |
 | `src/runtime.ts` | Storage, styling, capture, presentation, and agent bridge contracts |
 | `src/extension-content.ts` | Extension entry point, bundled as `content.js` |
 | `src/extension-runtime.ts` | Messaging, storage subscriptions, sidebar connections, authorized capture, agent bridge messaging |
 | `src/platform.ts` | Browser API adapter |
-| `scripts/agent/claude-bridge.mjs` | Loopback relay that injects a prompt into a running Claude Code session socket |
+| `scripts/agent/claude-bridge.mjs` | Shared loopback bridge server and Claude Code session adapter |
+| `scripts/agent/codex-provider.mjs` | Codex app-server WebSocket client, queue add, rollout transcript and activity adapter |
 | `site/src/scripts/demo-launcher.ts`, `demo-runtime.ts` | Lazy demo loading and an isolated in-memory adapter |
 
 The demo imports the same controller and `src/panel.css` as the extension. Keep one UI implementation; adapters supply capabilities. Demo data survives close/reopen, but reload/navigation clears it. Screenshots require the extension. Use same-origin shadow-root styles under the existing CSP.
 
 **Send to Agent** keeps the extension's only host permission on loopback (`127.0.0.1` and `localhost`). The content controller messages the background worker, which reads the bridge URL/token from storage and POSTs the prompt. `scripts/agent/claude-bridge.mjs` rediscovers the live Claude Code session per request, reads its peer key from `~/.claude/sessions`, and writes the `auth` + `user` NDJSON frames to the session's Unix socket. The socket protocol is versioned (`peerProtocol: 1`) and is not a stable public API; keep the bridge failure-tolerant and do not log prompts. The demo cannot reach loopback, so it hides the feature.
+
+**Codex** uses the same bridge server with `--provider codex`. `scripts/agent/codex-provider.mjs` opens a WebSocket over `$CODEX_HOME/app-server-control/app-server-control.sock` (Codex CLI 0.163+ shared daemon), handshakes `initialize` / `initialized` with `experimentalApi`, selects loaded non-ephemeral threads from `thread/list`, and sends prompts with `thread/queue/add` (safe for active and idle threads). Transcripts come from `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`; parse `response_item` messages, tool calls and `event_msg` activity markers, skip developer/injected messages and tool outputs, and never resume an unloaded thread. Codex's app-server and rollout schemas are experimental and can change between releases.
+
+**Chat** uses the same loopback bridge and session discovery. The bridge locates the session's transcript under `~/.claude/projects` by session ID, tails newline-delimited JSON from a byte cursor, and returns only bounded user/assistant text and tool-call summaries. Sidechains, synthetic records, thinking, raw tool results, and unknown entry types are skipped. That transcript schema is also private and may change with Claude Code releases, so keep the adapter tolerant and missing transcripts explicit. The extension polls only while Chat is visible and stops when disposed or switched away; its message composer posts through the existing `/send` endpoint without deleting comments. Chat messages render through `src/chat-markdown.ts` as DOM nodes — never injected HTML.
+
+Session activity for the Chat tab dot comes from the live session registry (`status`, `waitingFor`) plus the latest transcript turn marker (`system.turn_duration` or assistant `stop_reason`). The registry is private and version-dependent; keep unknown states grey and never block Chat on status reads. Health polling runs while another view is active so the dot updates without forcing the transcript poll. Finished/idle states stay green until Chat is viewed after that turn; starting a new working turn resets the viewed state, so leaving Chat before completion still produces a green finished dot.
 
 Guard pending saves and drafts before closing. Disposal removes listeners, subscriptions, and timers. Chrome can reuse a sidebar after `pagehide`; keep its controller until explicit disposal or context destruction.
 

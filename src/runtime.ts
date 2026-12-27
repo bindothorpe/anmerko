@@ -1,4 +1,4 @@
-import type { AgentBridgeConfig, AgentBridgeResult } from './agent-bridge';
+import type { AgentBridgeConfig, AgentBridgeResult, AgentTranscriptResult } from './agent-bridge';
 import type { ElementContext, Note } from './core';
 import type { ComponentContextV1 } from './component-context';
 
@@ -28,9 +28,13 @@ export type ViewState = {
   draftToken?: string;
   targetToken?: string;
   revision?: number;
+  device?: DevicePreset;
+  deviceOrientation?: DeviceOrientation;
   componentContextUpdate?: ComponentContextUpdate;
 };
 export type PresentationMode = 'native' | 'overlay' | 'remote' | 'minimized' | 'closed';
+export type DevicePreset = 'desktop' | 'tablet' | 'mobile';
+export type DeviceOrientation = 'portrait' | 'landscape';
 
 export interface Controller {
   ready: Promise<void>;
@@ -65,6 +69,7 @@ export interface AgentBridge {
   save(config: AgentBridgeConfig): Promise<void>;
   probe(): Promise<AgentBridgeResult>;
   send(prompt: string): Promise<AgentBridgeResult>;
+  transcript(cursor: number, sessionId?: string): Promise<AgentTranscriptResult>;
 }
 
 export interface Runtime {

@@ -35,7 +35,7 @@ export function browserManifest(source, version, target) {
     manifest.permissions = manifest.permissions.filter(permission => permission !== 'sidePanel');
     // Android's Extensions menu activates the picker directly in one tap.
     delete manifest.action.default_popup;
-    manifest.sidebar_action = { default_panel: 'sidebar.html', default_title: 'anmerko', default_icon: 'icons/48.png', open_at_install: false };
+    manifest.sidebar_action = { default_panel: 'sidebar.html', default_title: manifest.name, default_icon: 'icons/48.png', open_at_install: false };
     manifest.background = { scripts: ['background.js'] };
     manifest.browser_specific_settings = {
       gecko: { id: firefoxGuid, strict_min_version: '142.0', data_collection_permissions: { required: ['none'] } },

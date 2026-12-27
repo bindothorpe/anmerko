@@ -1,22 +1,40 @@
 #!/usr/bin/env node
-// Localhost relay between the anmerko extension and a running Claude Code CLI
-// session. Claude Code publishes a per-session Unix socket and peer key under
-// ~/.claude/sessions; this process reads the key and injects one user message.
+// Localhost relay between the Anmerko+ extension and a running Claude Code or
+// Codex CLI session. Claude Code uses its per-session Unix socket and peer key
+// under ~/.claude/sessions; Codex uses its local app-server daemon control
+// socket and rollout JSONL transcripts under $CODEX_HOME.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, open, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import {
+  chooseCodexSession,
+  codexActivityState,
+  codexSessionLabel,
+  codexSocketPath,
+  codexTranscriptMessages,
+  discoverCodexSessions,
+  injectCodexPrompt,
+  resolveCodexTranscriptPath,
+} from './codex-provider.mjs';
 
 const DEFAULT_PORT = 4319;
 const MAX_PROMPT_BYTES = 2_000_000;
+const MAX_CHAT_TEXT = 20_000;
+const MAX_TOOL_INPUT = 32_000;
+const MAX_TRANSCRIPT_CHUNK = 4_000_000;
 const EXTENSION_ORIGIN = /^(?:chrome|moz|safari-web)-extension:\/\/[a-z0-9-]+$/i;
 
 export function sessionsDirectory() {
   return process.env.ANMERKO_BRIDGE_SESSIONS_DIR || join(homedir(), '.claude', 'sessions');
+}
+
+export function projectsDirectory() {
+  return process.env.ANMERKO_BRIDGE_PROJECTS_DIR || join(homedir(), '.claude', 'projects');
 }
 
 function alive(pid) {
@@ -85,14 +103,19 @@ function describeSessions(sessions) {
   return `Available sessions: ${sessions.map(label).join('; ')}.`;
 }
 
-export function publicSession(session) {
-  return {
+export function publicSession(session, state) {
+  const result = {
     name: session.name,
     sessionId: session.sessionId,
     cwd: session.cwd,
     status: session.status,
     pid: session.pid,
   };
+  if (typeof session.waitingFor === 'string' && session.waitingFor) result.waitingFor = clipText(session.waitingFor, 120);
+  if (Number.isFinite(session.statusUpdatedAt)) result.statusUpdatedAt = session.statusUpdatedAt;
+  if (typeof session.provider === 'string' && session.provider) result.provider = session.provider;
+  if (state) result.state = state;
+  return result;
 }
 
 async function sessionToken(session, directory) {
@@ -113,6 +136,192 @@ async function sessionToken(session, directory) {
     } catch {}
   }
   throw new Error(`Could not read the messaging key for session ${label(session)}. Restart the Claude Code session and try again.`);
+}
+
+function clipText(value, max) {
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+function toolSummary(input) {
+  if (!input || typeof input !== 'object') return '';
+  if (typeof input.description === 'string' && input.description.trim()) return clipText(input.description.trim(), 200);
+  for (const key of ['file_path', 'path', 'notebook_path', 'command', 'pattern', 'query', 'url']) {
+    if (typeof input[key] === 'string' && input[key].trim()) return clipText(input[key].trim().split('\n')[0], 200);
+  }
+  return clipText(Object.keys(input).join(', '), 120);
+}
+
+// Claude Code's transcript format is private and can change between releases.
+// Keep this adapter deliberately small: render conversation text and tool calls,
+// skip sidechain, synthetic and raw tool-result records, and tolerate new fields.
+export function transcriptMessages(entry, index = 0) {
+  const messages = [];
+  if (!entry || entry.isSidechain) return messages;
+  if (entry.type !== 'user' && entry.type !== 'assistant') return messages;
+  const message = entry.message;
+  if (!message || typeof message !== 'object') return messages;
+  const baseId = typeof entry.uuid === 'string' && entry.uuid ? entry.uuid : `line-${index}`;
+  const timestamp = typeof entry.timestamp === 'string' ? entry.timestamp : undefined;
+  const push = (blockIndex, fields) => messages.push({
+    id: `${baseId}:${blockIndex}`,
+    role: entry.type,
+    kind: 'text',
+    timestamp,
+    ...fields,
+  });
+  const content = message.content;
+  if (typeof content === 'string') {
+    const text = clipText(content.trim(), MAX_CHAT_TEXT);
+    if (text) push(0, { text });
+    return messages;
+  }
+  if (!Array.isArray(content)) return messages;
+  if (entry.type === 'user' && (entry.isMeta || entry.toolUseResult)) return messages;
+  content.forEach((block, blockIndex) => {
+    if (!block || typeof block !== 'object') return;
+    if (entry.type === 'user') {
+      if (block.type !== 'text' || typeof block.text !== 'string') return;
+      const text = clipText(block.text.trim(), MAX_CHAT_TEXT);
+      if (text) push(blockIndex + 1, { text });
+      return;
+    }
+    if (block.type === 'text' && typeof block.text === 'string') {
+      const text = clipText(block.text.trim(), MAX_CHAT_TEXT);
+      if (text) push(blockIndex + 1, { text });
+      return;
+    }
+    if (block.type === 'tool_use') {
+      const input = block.input && typeof block.input === 'object' ? block.input : {};
+      let serialized = '';
+      try { serialized = JSON.stringify(input, null, 2) || ''; } catch { serialized = ''; }
+      messages.push({
+        id: `${baseId}:${blockIndex + 1}`,
+        role: 'assistant',
+        kind: 'tool',
+        timestamp,
+        toolName: typeof block.name === 'string' && block.name ? block.name : 'Tool',
+        summary: toolSummary(input),
+        input: clipText(serialized, MAX_TOOL_INPUT),
+      });
+    }
+  });
+  return messages;
+}
+
+export async function resolveTranscriptPath(session, projectsDir = projectsDirectory()) {
+  if (typeof session?.sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(session.sessionId)) return null;
+  const filename = `${session.sessionId}.jsonl`;
+  const candidates = [];
+  if (typeof session.cwd === 'string' && session.cwd) {
+    candidates.push(join(projectsDir, session.cwd.replace(/[\\/]/g, '-'), filename));
+  }
+  try {
+    for (const entry of await readdir(projectsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const candidate = join(projectsDir, entry.name, filename);
+      if (!candidates.includes(candidate)) candidates.push(candidate);
+    }
+  } catch {
+    return null;
+  }
+  for (const candidate of candidates) {
+    try {
+      if ((await stat(candidate)).isFile()) return candidate;
+    } catch {}
+  }
+  return null;
+}
+
+export async function readTranscriptChunk(file, after = 0, normalize = transcriptMessages) {
+  const info = await stat(file);
+  let offset = Number.isSafeInteger(after) && after >= 0 ? after : 0;
+  let reset = false;
+  if (offset > info.size) { offset = 0; reset = true; }
+  if (offset === info.size) return { messages: [], cursor: offset, reset };
+
+  const handle = await open(file, 'r');
+  try {
+    let length = Math.min(info.size - offset, MAX_TRANSCRIPT_CHUNK);
+    let buffer;
+    let end = -1;
+    for (;;) {
+      buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, offset);
+      end = buffer.lastIndexOf(10, bytesRead - 1);
+      if (end >= 0 || offset + length >= info.size || length >= 64_000_000) break;
+      length = Math.min(info.size - offset, length * 2);
+    }
+    if (end < 0) return { messages: [], cursor: offset, reset };
+    const messages = [];
+    const lines = buffer.subarray(0, end).toString('utf8').split('\n');
+    lines.forEach((line, index) => {
+      if (!line.trim()) return;
+      try {
+        messages.push(...normalize(JSON.parse(line), index));
+      } catch {}
+    });
+    return { messages, cursor: offset + end + 1, reset };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function lastTurnCompleted(file) {
+  const info = await stat(file);
+  if (!info.size) return null;
+  const start = Math.max(0, info.size - 131_072);
+  const handle = await open(file, 'r');
+  try {
+    const buffer = Buffer.alloc(info.size - start);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+    let text = buffer.subarray(0, bytesRead).toString('utf8');
+    if (start > 0) {
+      const newline = text.indexOf('\n');
+      text = newline >= 0 ? text.slice(newline + 1) : '';
+    }
+    const lines = text.split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      let entry;
+      try { entry = JSON.parse(line); } catch { continue; }
+      if (!entry || entry.isSidechain) continue;
+      if (entry.type === 'user') {
+        if (entry.isMeta || entry.toolUseResult) continue;
+        const content = entry.message?.content;
+        const hasText = typeof content === 'string'
+          ? !!content.trim()
+          : Array.isArray(content) && content.some(block => block?.type === 'text' && typeof block.text === 'string' && block.text.trim());
+        if (hasText) return false;
+        continue;
+      }
+      if (entry.type === 'assistant') {
+        const stop = entry.message?.stop_reason;
+        return stop === 'end_turn' || stop === 'stop_sequence';
+      }
+      if (entry.type === 'system' && entry.subtype === 'turn_duration') return true;
+    }
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+// Session activity comes from Claude Code's private live-session registry and
+// transcript turn markers; tolerate missing fields and new status values.
+export async function sessionActivityState(session, { projectsDir = projectsDirectory() } = {}) {
+  const status = typeof session?.status === 'string' ? session.status : '';
+  if (status === 'busy') return 'working';
+  if (status === 'waiting') return 'needs-input';
+  if (status !== 'idle' && status !== 'shell') return 'unknown';
+  const file = await resolveTranscriptPath(session, projectsDir);
+  if (!file) return 'idle';
+  try {
+    const completed = await lastTurnCompleted(file);
+    return completed === true ? 'finished' : 'idle';
+  } catch {
+    return 'idle';
+  }
 }
 
 // The session socket accepts newline-delimited JSON: one auth frame, then the
@@ -186,12 +395,31 @@ async function readJson(request) {
   }
 }
 
-async function resolveTarget(wanted, directory) {
+async function resolveTarget(wanted, directory, provider = 'claude', codexSocket) {
+  if (provider === 'codex') {
+    const sessions = await discoverCodexSessions({ socketPath: codexSocket || codexSocketPath() });
+    return chooseCodexSession(sessions, wanted);
+  }
   const sessions = await discoverSessions(directory);
   return chooseSession(sessions, wanted);
 }
 
-export function createBridgeServer({ token, session, directory = sessionsDirectory() }) {
+export function createBridgeServer({
+  token,
+  session,
+  directory = sessionsDirectory(),
+  projectsDir = projectsDirectory(),
+  provider = 'claude',
+  codexSocket,
+}) {
+  if (provider !== 'claude' && provider !== 'codex') throw new Error('Unsupported agent bridge provider.');
+  const isCodex = provider === 'codex';
+  const targetFor = wanted => resolveTarget(wanted, directory, provider, codexSocket);
+  const stateFor = target => (isCodex ? codexActivityState(target) : sessionActivityState(target, { projectsDir }));
+  const transcriptFor = target => (isCodex ? resolveCodexTranscriptPath(target) : resolveTranscriptPath(target, projectsDir));
+  const sendPrompt = (target, prompt) => (isCodex
+    ? injectCodexPrompt(target, prompt, { socketPath: codexSocket || codexSocketPath() })
+    : injectPrompt(target, prompt, { directory }));
   return createServer(async (request, response) => {
     const origin = request.headers.origin;
     const localPort = request.socket.localPort;
@@ -222,7 +450,31 @@ export function createBridgeServer({ token, session, directory = sessionsDirecto
     const path = new URL(request.url || '/', 'http://127.0.0.1').pathname;
     try {
       if (request.method === 'GET' && path === '/health') {
-        sendJson(response, 200, { ok: true, session: publicSession(await resolveTarget(session, directory)) }, origin);
+        const target = await targetFor(session);
+        const state = await stateFor(target);
+        sendJson(response, 200, { ok: true, session: publicSession(target, state) }, origin);
+        return;
+      }
+      if (request.method === 'GET' && path === '/transcript') {
+        const target = await targetFor(session);
+        const state = await stateFor(target);
+        const requestedAfter = Number(new URL(request.url || '/', 'http://127.0.0.1').searchParams.get('after') ?? '0');
+        const requestedSession = new URL(request.url || '/', 'http://127.0.0.1').searchParams.get('session') || '';
+        const switched = !!requestedSession && requestedSession !== target.sessionId;
+        const after = switched || !Number.isSafeInteger(requestedAfter) || requestedAfter < 0 ? 0 : requestedAfter;
+        const file = await transcriptFor(target);
+        if (!file) {
+          sendJson(response, 404, { ok: false, error: `No chat transcript was found for this ${isCodex ? 'Codex' : 'Claude Code'} session yet. Send a prompt in the terminal first.` }, origin);
+          return;
+        }
+        const chunk = await readTranscriptChunk(file, after, isCodex ? codexTranscriptMessages : transcriptMessages);
+        sendJson(response, 200, {
+          ok: true,
+          session: publicSession(target, state),
+          cursor: chunk.cursor,
+          reset: chunk.reset || switched,
+          messages: chunk.messages,
+        }, origin);
         return;
       }
       if (request.method === 'POST' && path === '/send') {
@@ -239,9 +491,9 @@ export function createBridgeServer({ token, session, directory = sessionsDirecto
           sendJson(response, 413, { ok: false, error: 'The prompt is too large for the agent bridge.' }, origin);
           return;
         }
-        const target = await resolveTarget(session, directory);
-        await injectPrompt(target, body.prompt, { directory });
-        sendJson(response, 200, { ok: true, session: publicSession(target) }, origin);
+        const target = await targetFor(session);
+        await sendPrompt(target, body.prompt);
+        sendJson(response, 200, { ok: true, session: publicSession(target, isCodex ? codexActivityState(target) : undefined) }, origin);
         return;
       }
       sendJson(response, 404, { ok: false, error: 'Unknown bridge endpoint.' }, origin);
@@ -274,11 +526,14 @@ function main() {
   const { values } = parseArgs({
     options: {
       port: { type: 'string' },
+      provider: { type: 'string' },
       session: { type: 'string' },
       'sessions-dir': { type: 'string' },
       'token-file': { type: 'string' },
     },
   });
+  const provider = values.provider ?? process.env.ANMERKO_BRIDGE_PROVIDER ?? 'claude';
+  if (provider !== 'claude' && provider !== 'codex') throw new Error('Use --provider claude or --provider codex.');
   const port = Number(values.port ?? process.env.ANMERKO_BRIDGE_PORT ?? DEFAULT_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Use a TCP port between 1 and 65535.');
   const directory = values['sessions-dir'] || sessionsDirectory();
@@ -286,15 +541,21 @@ function main() {
     || join(homedir(), '.anmerko', 'bridge-token');
   const wanted = values.session ?? process.env.ANMERKO_BRIDGE_SESSION;
   return loadToken(tokenFile).then(token => {
-    const server = createBridgeServer({ token, session: wanted, directory });
+    const server = createBridgeServer({ token, session: wanted, directory, provider });
     server.listen(port, '127.0.0.1', async () => {
       console.log('anmerko agent bridge');
       console.log(`URL:   http://127.0.0.1:${port}`);
       console.log(`Token: ${token}`);
+      console.log(`Provider: ${provider === 'codex' ? 'Codex' : 'Claude Code'}`);
       console.log('Paste the URL and token into anmerko Settings → Agent Bridge.');
       try {
-        const sessions = await discoverSessions(directory);
-        console.log(`Session: ${label(chooseSession(sessions, wanted))}`);
+        if (provider === 'codex') {
+          const sessions = await discoverCodexSessions();
+          console.log(`Session: ${codexSessionLabel(chooseCodexSession(sessions, wanted))}`);
+        } else {
+          const sessions = await discoverSessions(directory);
+          console.log(`Session: ${label(chooseSession(sessions, wanted))}`);
+        }
       } catch (error) {
         console.log(`Waiting: ${error instanceof Error ? error.message : String(error)}`);
       }

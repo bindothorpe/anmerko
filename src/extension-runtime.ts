@@ -1,4 +1,4 @@
-import { AGENT_BRIDGE_TOKEN_KEY, AGENT_BRIDGE_URL_KEY, DEFAULT_AGENT_BRIDGE_URL } from './agent-bridge';
+import { AGENT_BRIDGE_TOKEN_KEY, AGENT_BRIDGE_URL_KEY, DEFAULT_AGENT_BRIDGE_URL, type AgentBridgeResult, type AgentTranscriptResult } from './agent-bridge';
 import { closeDock } from './docking';
 import { requestComponentContext } from './component-context-bridge';
 import styles from './panel.css';
@@ -35,12 +35,12 @@ export function extensionStore(): Store {
 
 
 export function extensionAgentBridge(api: ReturnType<typeof extensionApi>): AgentBridge {
-  async function call(message: Record<string, unknown>) {
+  async function call<T>(message: Record<string, unknown>): Promise<T> {
     const result = await api.runtime.sendMessage(message).catch(error => ({
       ok: false, error: String(error instanceof Error ? error.message : error),
     })) as { ok?: boolean; value?: unknown; error?: string } | undefined;
     if (!result?.ok) throw new Error(result?.error || 'Could not reach the agent bridge.');
-    return result.value as Awaited<ReturnType<AgentBridge['probe']>>;
+    return result.value as T;
   }
   return {
     async read() {
@@ -54,8 +54,9 @@ export function extensionAgentBridge(api: ReturnType<typeof extensionApi>): Agen
       [AGENT_BRIDGE_URL_KEY]: config.url,
       [AGENT_BRIDGE_TOKEN_KEY]: config.token,
     }),
-    probe: () => call({ type: 'ANMERKO_AGENT_PROBE' }),
-    send: prompt => call({ type: 'ANMERKO_AGENT_SEND', prompt }),
+    probe: () => call<AgentBridgeResult>({ type: 'ANMERKO_AGENT_PROBE' }),
+    send: prompt => call<AgentBridgeResult>({ type: 'ANMERKO_AGENT_SEND', prompt }),
+    transcript: (cursor, sessionId) => call<AgentTranscriptResult>({ type: 'ANMERKO_AGENT_TRANSCRIPT', cursor, sessionId }),
   };
 }
 
@@ -168,9 +169,11 @@ export function extensionRuntime(onDispose: () => void): Runtime {
     settingsLabel: 'Extension settings',
     storageError: 'Could not save or load comments. Keep your draft and try again. If the extension was reloaded, refresh this page.',
     attachStyles(shadow) {
+      const face = document.createElement('style');
+      face.textContent = `@font-face{font-family:'Inter';font-style:normal;font-weight:100 900;font-display:swap;src:url("${api.runtime.getURL('fonts/inter.woff2')}") format("woff2");}`;
       const sheet = document.createElement('style');
       sheet.textContent = styles;
-      shadow.prepend(sheet);
+      shadow.prepend(face, sheet);
     },
     async capture() {
       const result = await api.runtime.sendMessage({ type: 'ANMERKO_CAPTURE_VISIBLE' });

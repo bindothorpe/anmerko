@@ -5,8 +5,9 @@ const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
 
 export default defineConfig({
   testDir: './chromium',
-  fullyParallel: false,
-  workers: 1,
+  fullyParallel: true,
+  workers: process.env.CI ? 2 : 4,
+  retries: 1,
   timeout: 30_000,
   expect: { timeout: 5_000 },
   reporter: 'list',

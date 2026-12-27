@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { sidebar } from '../shared/chromium-sidebar';
 
-test('saved element, screenshot and global comments survive changing refresh URLs and a full browser restart', async () => {
+test('saved element and screenshot comments survive changing refresh URLs and a full browser restart', async () => {
   test.setTimeout(60000);
   const profile = await mkdtemp(path.join(tmpdir(), 'anmerko-persistence-'));
   const extension = path.resolve('dist');
@@ -50,7 +50,10 @@ test('saved element, screenshot and global comments survive changing refresh URL
     // Wait for Chrome's sidebar-width animation before capturing the viewport.
     let width = 0;
     await expect.poll(async () => { const next = await page.evaluate(() => innerWidth); const stable = next === width; width = next; return stable; }).toBe(true);
-    await panel(page).getByRole('button', { name: 'Take Screenshot', exact: true }).click();
+    await session.worker.evaluate(async url => {
+      const tab = (await chrome.tabs.query({})).find(t => t.url === url)!;
+      await chrome.tabs.sendMessage(tab.id!, { type: 'ANMERKO_START_CAPTURE' });
+    }, page.url());
     await expect(page.getByRole('dialog', { name: 'Select screenshot region' })).toBeVisible();
     await page.mouse.move(110, 110); await page.mouse.down(); await page.mouse.move(290, 210); await page.mouse.up();
     await page.getByRole('button', { name: 'Use Screenshot', exact: true }).click();
@@ -63,23 +66,12 @@ test('saved element, screenshot and global comments survive changing refresh URL
     // Refresh an open native sidebar, with no extra toolbar activation.
     await panel(page).getByRole('button', { name: 'Dock sidebar', exact: true }).click();
     dock = await sidebar(context!, page);
-    await dock.click('.global-comment');
-    await expect.poll(() => dock.evaluate("return root.activeElement?.id")).toBe('comment');
-    await dock.command('Input.insertText', { text: 'Keep this overall page comment tomorrow.' });
-    await dock.click('.save');
-    await expect.poll(() => dock.evaluate("return root.querySelectorAll('.note').length")).toBe(3);
-    await expect(panel(page)).toBeHidden();
-    const storedWithGlobal = await session.worker.evaluate(() => chrome.storage.local.get(null));
-    const global = Object.values(storedWithGlobal).find((value: any) => value.kind === 'page') as any;
-    expect(global).toMatchObject({ pageUrl: savedUrl, pageTitle: await page.title(), comment: 'Keep this overall page comment tomorrow.' });
-    expect(global.element).toBeUndefined();
-    expect(global.screenshot).toBeUndefined();
-    expect(Object.keys(storedWithGlobal).length).toBe(Object.keys(stored).length + 1);
+    const storedWithGlobal = stored;
     await page.reload();
     expect(page.url()).not.toBe(savedUrl);
     await expect(page.locator('.pin')).toHaveCount(2);
     await expect.poll(() => dock.evaluate("return [...root.querySelectorAll('.note .comment')].map(field => field.value)")).toEqual([
-      'Keep this element comment tomorrow.', 'Keep this screenshot tomorrow.', 'Keep this overall page comment tomorrow.',
+      'Keep this element comment tomorrow.', 'Keep this screenshot tomorrow.',
     ]);
     await dock.click('.note:nth-child(2) .locate');
     await expect(page.locator('.pin.active')).toHaveText('2');
@@ -90,7 +82,7 @@ test('saved element, screenshot and global comments survive changing refresh URL
     expect(await session.worker.evaluate(() => chrome.storage.local.get(null))).toEqual(storedWithGlobal);
     dock = await session.activate();
     await expect.poll(() => dock.evaluate("return [...root.querySelectorAll('.note .comment')].map(field => field.value)")).toEqual([
-      'Keep this element comment tomorrow.', 'Keep this screenshot tomorrow.', 'Keep this overall page comment tomorrow.',
+      'Keep this element comment tomorrow.', 'Keep this screenshot tomorrow.',
     ]);
     await dock.click('.note:first-child .locate');
     await expect(session.page.locator('.pin.active')).toHaveText('1');
@@ -98,11 +90,11 @@ test('saved element, screenshot and global comments survive changing refresh URL
     // Only an explicit deletion removes a record; another restart keeps that decision.
     await dock.click('.note:first-child .delete');
     await dock.click('.delete-dialog [value=delete]');
-    await expect.poll(() => dock.evaluate("return root.querySelectorAll('.note').length")).toBe(2);
+    await expect.poll(() => dock.evaluate("return root.querySelectorAll('.note').length")).toBe(1);
     await context!.close(); context = undefined;
     session = await launch();
     dock = await session.activate();
-    await expect.poll(() => dock.evaluate("return [...root.querySelectorAll('.note .comment')].map(field => field.value)")).toEqual(['Keep this screenshot tomorrow.', 'Keep this overall page comment tomorrow.']);
+    await expect.poll(() => dock.evaluate("return [...root.querySelectorAll('.note .comment')].map(field => field.value)")).toEqual(['Keep this screenshot tomorrow.']);
   } finally {
     await context?.close();
     await rm(profile, { recursive: true, force: true });

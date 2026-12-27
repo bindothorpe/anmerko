@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "anmerko",
+  "name": "Anmerko+",
   "version": "0.5.3",
-  "description": "Attach comments to webpage elements and copy them as an AI prompt.",
+  "description": "Attach comments to webpage elements or screenshots, send them to your AI agent, and follow the live chat.",
   "minimum_chrome_version": "142",
   "permissions": [
     "activeTab",
@@ -16,7 +16,7 @@
     "http://localhost/*"
   ],
   "action": {
-    "default_title": "Annotate with anmerko"
+    "default_title": "Annotate with Anmerko+"
   },
   "side_panel": {
     "default_path": "sidebar.html"
@@ -29,5 +29,11 @@
     "16": "icons/16.png",
     "48": "icons/48.png",
     "128": "icons/128.png"
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["fonts/inter.woff2"],
+      "matches": ["<all_urls>"]
+    }
+  ]
 }

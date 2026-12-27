@@ -23,7 +23,7 @@ Click a numbered page marker to edit its comment. Hover over a comment card or f
 
 ## Manage the panel
 
-**Float panel** overlays the website; **Dock sidebar** returns beside it. **Minimize comments** leaves a reopen button. With the sidebar open, a newly selected element opens its editor in the sidebar. Layout changes retain drafts while the document stays open; save before refreshing or navigating away.
+Use the **Comments** and **Chat** tabs to switch between feedback and the optional live chat view for your Claude Code or Codex session. In the Comments footer, **Send to Agent** is the main action; its arrow menu holds **Copy Prompt** and **Delete All Comments**. The gear button beside the comment count opens settings. In a floating panel, **Dock sidebar** returns beside it and **Minimize comments** leaves a reopen button; the browser sidebar uses the browser's own sidebar frame instead. With the sidebar open, a newly selected element opens its editor in the sidebar. Layout changes retain drafts while the document stays open; save before refreshing or navigating away.
 
 The sidebar follows the active tab. Activate anmerko from the toolbar on each new site to grant access.
 

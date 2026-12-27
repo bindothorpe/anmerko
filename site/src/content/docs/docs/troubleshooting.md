@@ -21,15 +21,20 @@ Download **Markdown + Images**, extract the ZIP, and copy from `comments.md`. At
 
 ## Send to Agent fails or is unavailable
 
-**Send to Agent** needs the desktop extension, a local bridge, and a running Claude Code CLI session on the same machine.
+**Send to Agent** needs the desktop extension, a local bridge, and a running Claude Code or Codex CLI session on the same machine.
 
-1. In the project directory, run `npm run agent:bridge`. Keep it running.
+1. In the project directory, run `npm run agent:bridge` for Claude Code, or `npm run agent:bridge -- --provider codex` for Codex. Keep it running.
 2. Open **Settings → Agent Bridge**, paste the printed URL and token, and choose **Save Bridge**.
 3. If the status says the token is incorrect, copy the current token from the bridge terminal. If it says the bridge is unreachable, confirm the bridge is still running and the URL port matches.
-4. If no session is found, start Claude Code in that directory. With several sessions, restart the bridge with `--session <name|id|pid>`.
+4. If no session is found, start the agent in that directory. With several sessions, restart the bridge with `--session <name|id|pid|path>`.
+5. For Codex, use CLI 0.163 or later and keep the normal TUI daemon running (`codex app-server daemon start`). A `--no-daemon` TUI is not reachable. Codex app-server methods are experimental and may change across CLI releases.
 5. Unpacked Chrome/Edge installs and Firefox updates can leave the loopback host permission ungranted. Open the extension's details or site-access settings and allow `127.0.0.1` and `localhost`.
 
 A failed send keeps your comments and leaves the prompt on the clipboard. A successful send deletes only the comments that were sent. Screenshot images are not sent through the bridge; use **Download Markdown + Images** when the agent needs them. The website demo cannot use **Send to Agent**.
+
+## Chat is empty or unavailable
+
+The **Chat** tab reads the running Claude Code or Codex session's transcript and sends messages through the same local bridge; it never starts a new session. Check the bridge URL and token under **Settings → Agent Bridge**. If no transcript is found yet, send one prompt in the terminal or from the Chat message box and try again. Permission prompts, menus, and raw tool results are not shown in Chat; use the terminal for those. Slash commands such as `/rename` sent from Chat arrive as ordinary messages to the model and do not run local CLI commands; type them in the terminal instead. The status dot reads private session metadata, so it may stay grey on other CLI versions.
 
 ## Saving fails
 

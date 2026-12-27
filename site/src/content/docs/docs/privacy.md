@@ -7,7 +7,9 @@ description: What anmerko saves, shares, and can access.
 
 anmerko makes no remote network requests by default. It has no analytics, AI calls, or cloud sync. Saved comments stay in the browser profile until deleted or the extension is removed. Unsaved drafts stay in memory.
 
-Optional **Send to Agent** changes only the destination of an explicit share: after you run the local bridge and save its token, clicking **Send to Agent** posts the prompt to `127.0.0.1` (or `localhost`) on your machine. The bridge passes it to your running Claude Code CLI session; that session may use its normal model connection under your own account. The extension does not contact the developer or another remote service, and it never sends automatically.
+Optional **Send to Agent** changes only the destination of an explicit share: after you run the local bridge and save its token, clicking **Send to Agent** posts the prompt to `127.0.0.1` (or `localhost`) on your machine. The bridge passes it to your running Claude Code or Codex CLI session; that session may use its normal model connection under your own account. The extension does not contact the developer or another remote service, and it never sends automatically.
+
+The optional **Chat** tab reads the selected Claude Code or Codex session's local transcript and activity metadata through the same loopback bridge and displays message text and tool-call summaries while open. Its message box sends text to that same session through the bridge; it does not start a session, store the transcript in extension storage, or contact another service. The transcript can contain file contents and other sensitive text, so view it only in the extension sidebar you opened.
 
 anmerko stores comments, page titles/full URLs, selected element context and selectors, confirmed screenshot crops and full-page screenshots, and settings locally. These support annotation, filtering, export, and the optional agent bridge. The bridge URL and token are stored in the browser profile. Comments are not sent to the developer or used for advertising, sale, or credit decisions. anmerko does not capture full HTML or source files, run an agent itself, or share automatically.
 
@@ -40,7 +42,7 @@ anmerko targets Chrome, Edge, and Firefox on desktop, and Edge and Firefox for A
 
 Selection reaches the top document and open shadow roots, not iframes, closed shadow roots, or individual canvas shapes. Screenshots can include their visible pixels. Website changes may break element locating; saved feedback remains available. Floating panels cannot be freely dragged.
 
-**Send to Agent** requires the desktop extension, a local bridge, and a running Claude Code CLI session on the same machine. The bridge accepts prompts only with the token it prints. Screenshot images are not sent through the bridge; use the ZIP download when the agent needs them.
+**Send to Agent** requires the desktop extension, a local bridge, and a running Claude Code or Codex CLI session on the same machine. The bridge accepts prompts only with the token it prints. Screenshot images are not sent through the bridge; use the ZIP download when the agent needs them. **Chat** shows the session transcript and can send messages to it, but not terminal dialogs, menus, or raw tool results; it requires the same bridge and desktop setup.
 
 ## Website and demo
 

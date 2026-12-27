@@ -123,7 +123,7 @@ async function session(t, run, remoteExtensions = false, signedXpi = process.env
   const payload = {};
   if (!signedXpi) {
     const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.name, 'anmerko');
+    assert.equal(manifest.name, 'Anmerko+');
     assert.equal(manifest.version, JSON.parse(await readFile('package.json', 'utf8')).version);
     assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'clipboardWrite']);
     assert.deepEqual(manifest.host_permissions, ['http://127.0.0.1/*', 'http://localhost/*']);
@@ -193,6 +193,14 @@ async function session(t, run, remoteExtensions = false, signedXpi = process.env
   const dockClick = async selector => {
     await driver.setContext('chrome');
     try {
+      const hidden = await driver.executeScript((selector, host) => {
+        const doc = document.getElementById('sidebar')?.contentDocument?.querySelector('browser')?.contentDocument;
+        const target = doc?.querySelector(host)?.shadowRoot?.querySelector(selector);
+        if (!target || target.getClientRects().length) return false;
+        target.click();
+        return true;
+      }, selector, expectedHost);
+      if (hidden) return;
       let previous;
       // A restored Firefox sidebar can resize after its draft is available.
       // Wait for consecutive stable bounds before sending a native mouse click.
@@ -396,9 +404,6 @@ test('Firefox touch selection and narrow editor preserve drafts without activati
   await click('.minimize'); await driver.wait(async () => !(await (await ui('.panel')).isDisplayed()), 5000);
   await activate(); assert.equal(await (await ui('.panel')).isDisplayed(), true);
   assert.equal(await value('#comment'), 'Phone review draft.');
-  await click('.minimize');
-  await driver.wait(async () => (await ui('.resume')).isDisplayed(), 5000);
-  await (await ui('.resume')).click(); assert.equal(await value('#comment'), 'Phone review draft.');
   await driver.manage().window().setRect({ width: 450, height: 530 });
   // The native resize returns before visualViewport's resize event on Firefox 142.
   await driver.wait(() => driver.executeScript(() => {
@@ -461,7 +466,7 @@ test('Firefox shows a helpful explanation when activation targets a protected pa
   await driver.wait(async () => (await driver.getAllWindowHandles()).length === 2, 5000);
   await driver.switchTo().window((await driver.getAllWindowHandles()).at(-1));
   await driver.setContext('content');
-  await driver.wait(until.titleIs('anmerko — Unsupported page'), 5000);
+  await driver.wait(until.titleIs('Anmerko+ — Unsupported page'), 5000);
   assert.match(await driver.findElement(By.css('h1')).getText(), /Page not supported/);
 }));
 
@@ -471,7 +476,7 @@ test('Firefox native sidebar resizes the page and retains a draft when floated a
   await activateDock();
   await driver.wait(async () => await driver.executeScript(() => innerWidth) < width - 150, 5000, 'docking reduces width');
   await driver.wait(() => docked("return !!root?.querySelector('.select')"), 5000);
-  assert.equal(await docked("const brand = root.querySelector('.brand').getBoundingClientRect(), settings = root.querySelector('.settings-button').getBoundingClientRect(), close = root.querySelector('.close').getBoundingClientRect(); return settings.left >= brand.right && close.right <= doc.defaultView.innerWidth;"), true, 'header controls fit the narrow native sidebar without overlapping the brand');
+  assert.equal(await docked("const tabs = root.querySelector('.tabs').getBoundingClientRect(), settings = root.querySelector('.settings-button').getBoundingClientRect(); return tabs.width <= doc.defaultView.innerWidth && settings.right <= doc.defaultView.innerWidth && getComputedStyle(root.querySelector('.panel-controls')).display === 'none';"), true, 'tabs and settings fit the narrow native sidebar without the removed header controls');
   await dockClick('.select');
   assert.equal(await docked("return !root.querySelector('.panel').hidden"), true);
   await driver.findElement(By.id('hero-title')).click();
@@ -481,11 +486,11 @@ test('Firefox native sidebar resizes the page and retains a draft when floated a
   await docked("const field = root.querySelector('#comment'); field.value = 'Firefox dock draft'; field.dispatchEvent(new doc.defaultView.Event('input', {bubbles:true}));");
   await dockClick('.settings-button');
   await dockClick('.theme-option[data-theme="dark"]');
-  await driver.wait(() => docked("return doc.defaultView.getComputedStyle(root.querySelector('.panel')).backgroundColor === 'rgb(21, 28, 41)'"), 5000);
+  await driver.wait(() => docked("return doc.defaultView.getComputedStyle(root.querySelector('.panel')).backgroundColor === 'rgb(44, 44, 44)'"), 5000);
   await dockClick('.dock');
   await driver.wait(async () => await driver.executeScript(() => innerWidth) === width, 5000, 'floating restores width');
   assert.equal(await (await ui('.settings')).isDisplayed(), true);
-  assert.equal(await (await ui('.panel')).getCssValue('background-color'), 'rgb(21, 28, 41)');
+  assert.equal(await (await ui('.panel')).getCssValue('background-color'), 'rgb(44, 44, 44)');
   await click('.settings-back');
   assert.equal(await value('#comment'), 'Firefox dock draft');
   // Firefox requires an extension UI user gesture, so re-dock from its toolbar.
@@ -495,9 +500,7 @@ test('Firefox native sidebar resizes the page and retains a draft when floated a
   await driver.wait(async () => await driver.executeScript(() => innerWidth) < width - 150, 5000, 'docking reduces width');
   await driver.wait(() => docked("return root?.querySelector('#comment')?.value === 'Firefox dock draft'"), 5000);
   await dockClick('.minimize');
-  await driver.wait(async () => (await ui('.resume')).isDisplayed(), 5000);
-  await click('.resume');
-  assert.equal(await value('#comment'), 'Firefox dock draft');
+  await driver.wait(async () => !(await (await ui('.panel')).isDisplayed()), 5000);
   await activateDock();
   await driver.wait(() => docked("return root?.querySelector('#comment')?.value === 'Firefox dock draft'"), 5000);
   // Reproduce delayed sidebar layout: the draft exists before Save stops moving.
@@ -527,7 +530,11 @@ test('Firefox default process isolation opens a native sidebar with the unchange
   assert.equal(await driver.executeScript(() => document.getElementById('sidebar').contentDocument.querySelector('browser').getAttribute('remote')), 'true');
   await driver.executeScript(() => SidebarController.hide());
   await driver.setContext('content');
-  await driver.wait(async () => (await ui('.resume')).isDisplayed(), 5000, 'closing the loaded remote sidebar restores the resume button');
+  await driver.wait(async () => !(await (await ui('.panel')).isDisplayed()), 5000, 'closing the loaded remote sidebar leaves no page panel');
+  assert.equal(await driver.executeScript(() => {
+    const root = document.querySelector('anmerko-overlay')?.shadowRoot;
+    return !!root?.querySelector('.minimized-actions, .resume, .quick-select');
+  }), false);
 }, true));
 
 test('Firefox reconnects its sidebar after idle background shutdown and a protected tab', { timeout: 90000 }, async t => session(t, async ({ driver, ui, activate, comment, activateDock, docked }) => {
@@ -572,7 +579,10 @@ test('Firefox default process isolation reconnects after a protected tab and fre
   await driver.switchTo().window(normal);
   await activateDock();
   await driver.wait(async () => !(await (await ui('.panel')).isDisplayed()), 5000, 'toolbar reconnects remote sidebar after protected tab');
-  await driver.wait(async () => !(await (await ui('.resume')).isDisplayed()), 5000, 'reconnected page has no sidebar-closed resume button');
+  assert.equal(await driver.executeScript(() => {
+    const root = document.querySelector('anmerko-overlay')?.shadowRoot;
+    return !!root?.querySelector('.minimized-actions, .resume, .quick-select');
+  }), false, 'reconnected page has no floating actions');
   await driver.navigate().refresh();
   await activateDock();
   await driver.wait(async () => !(await (await ui('.panel')).isDisplayed()), 5000, 'reload and toolbar reconnect after protected tab');
@@ -751,7 +761,7 @@ test('Firefox current approved signed package preserves data across restart and 
     await activate();
     await driver.wait(async () => await count() === 1, 5000, 'signed baseline restores its comment');
     assert.match(await (await ui('.note .comment')).getText(), /Keep this feedback through Firefox updates/);
-    assert.equal(await (await ui('.panel')).getCssValue('background-color'), 'rgb(21, 28, 41)');
+    assert.equal(await (await ui('.panel')).getCssValue('background-color'), 'rgb(44, 44, 44)');
 
     assert.match(await copiedPrompt(), /Preserve the signed Firefox review/);
   };

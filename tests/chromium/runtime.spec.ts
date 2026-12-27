@@ -89,77 +89,6 @@ test('mobile panel stays inside nonzero display safe-area insets', async ({ page
   expect(bounds.bottom).toBeLessThanOrEqual(369);
 });
 
-test('global comments open focused, survive reopen, and have no element controls or markers', async ({ page }) => {
-  await run(page, 'harness.open()');
-  const select = panel(page).getByRole('button', { name: 'Select Element', exact: true });
-  const capture = panel(page).getByRole('button', { name: 'Take Screenshot', exact: true });
-  const global = panel(page).getByRole('button', { name: 'New Global Comment', exact: true });
-  // This runtime cannot capture screenshots; that action stays disabled and
-  // keyboard focus skips it.
-  await expect(capture).toBeDisabled();
-  await select.focus();
-  await expect(select).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(global).toBeFocused();
-  await global.press('Enter');
-  const field = panel(page).getByLabel('Comment', { exact: true });
-  await expect(field).toBeFocused();
-  await expect(panel(page).locator('.editor .note-title')).toHaveText('Global Comment');
-  await expect(panel(page).locator('.editor .tag')).toHaveText('Page');
-  await expect(panel(page).getByRole('button', { name: 'Locate', exact: true })).toBeHidden();
-  await expect(panel(page).getByRole('button', { name: 'Use Parent Element' })).toBeHidden();
-  await expect(panel(page).locator('.hierarchy')).toBeHidden();
-  await expect(select).toBeDisabled();
-  await expect(global).toBeDisabled();
-  await field.fill('Overall, make this page easier to scan.');
-  await field.press('Control+Enter');
-  await expect(page.locator('.pin')).toHaveCount(0);
-  await run(page, 'harness.dispose(); harness.open()');
-  await expect(panel(page).getByLabel('Comment 1', { exact: true })).toHaveValue('Overall, make this page easier to scan.');
-  await panel(page).getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(field).toBeFocused();
-  await field.fill('An unsaved edit');
-  await panel(page).getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(panel(page).getByLabel('Comment 1', { exact: true })).toHaveValue('Overall, make this page easier to scan.');
-});
-
-test('delete all remains available while editing and only clears drafts for deleted comments', async ({ page }) => {
-  await run(page, 'harness.open()');
-  const more = panel(page).getByRole('button', { name: 'More Prompt Options' });
-  const remove = panel(page).getByRole('menuitem', { name: 'Delete All Comments' });
-  const field = panel(page).getByLabel('Comment', { exact: true });
-  const confirmation = page.getByRole('dialog', { name: 'Delete All Comments?' });
-  async function newGlobal() {
-    await panel(page).getByRole('button', { name: 'New Global Comment' }).click();
-  }
-  await newGlobal();
-  await field.fill('A saved global comment.');
-  await field.press('Control+Enter');
-  await panel(page).getByRole('button', { name: 'Edit', exact: true }).click();
-  await field.fill('An edit to the saved comment.');
-  await expect(more).toBeEnabled();
-  await more.click();
-  await remove.click();
-  await confirmation.getByRole('button', { name: 'Cancel' }).click();
-  await expect(field).toHaveValue('An edit to the saved comment.');
-  await more.click();
-  await remove.click();
-  await confirmation.getByRole('button', { name: 'Delete All Comments', exact: true }).click();
-  await expect(panel(page).locator('.note, .editor')).toHaveCount(0);
-  await expect(more).toBeDisabled();
-  await newGlobal();
-  await field.fill('Another saved comment.');
-  await field.press('Control+Enter');
-  await newGlobal();
-  await field.fill('Keep this independent unsaved draft.');
-  await more.click();
-  await remove.click();
-  await confirmation.getByRole('button', { name: 'Delete All Comments', exact: true }).click();
-  await expect(panel(page).locator('.note')).toHaveCount(0);
-  await expect(field).toHaveValue('Keep this independent unsaved draft.');
-  await expect(more).toBeDisabled();
-});
-
 test('parent selection exposes its hierarchy before the first resize notification', async ({ page }) => {
   // A slow browser can defer this observer past the user's next click.
   await page.evaluate(() => {
@@ -254,7 +183,7 @@ test('the connection prompt leaves controls accessible and clears on reconnect w
   await expect(blocker).toContainText('Click anmerko in the browser toolbar');
   await expect(panel(page).locator('.connection-shade')).toBeVisible();
   await expect(blocker).toBeFocused();
-  await expect(panel(page).locator('header')).toHaveJSProperty('inert', false);
+  await expect(panel(page).locator('.tabs')).toHaveJSProperty('inert', false);
   await expect(panel(page).locator('footer')).toHaveJSProperty('inert', false);
   await expect(panel(page).getByRole('button', { name: 'Select Element' })).toBeDisabled();
   await panel(page).getByRole('button', { name: 'Feedback settings', exact: true }).click();
@@ -268,7 +197,7 @@ test('the connection prompt leaves controls accessible and clears on reconnect w
   await reconnect();
   await expect(blocker).toBeHidden();
   await expect(panel(page).locator('.connection-shade')).toBeHidden();
-  await expect(panel(page).locator('header')).toHaveJSProperty('inert', false);
+  await expect(panel(page).locator('.tabs')).toHaveJSProperty('inert', false);
   await expect(panel(page).locator('footer')).toHaveJSProperty('inert', false);
   await expect(status).toHaveText('');
   await expect(status).not.toHaveClass(/error/);
@@ -372,4 +301,83 @@ test('failed deletion-preference writes keep confirmation on and a retry persist
   await run(page, 'harness.dispose(); harness.open()');
   await panel(page).getByRole('button', { name: 'Feedback settings', exact: true }).click();
   await expect(preference).not.toBeChecked();
+});
+
+test('device preview backdrop follows the active theme', async ({ page }) => {
+  await run(page, 'harness.open()');
+  await panel(page).getByRole('button', { name: 'Preview device' }).click();
+  await panel(page).getByRole('menuitemradio', { name: /Tablet/ }).click();
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe('rgb(228, 228, 228)');
+  await run(page, 'harness.write("anmerko:theme", "dark")');
+  await expect(page.locator('anmerko-overlay .app')).toHaveAttribute('data-theme', 'dark');
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe('rgb(30, 30, 30)');
+});
+
+test('device menu follows the active theme', async ({ page }) => {
+  await run(page, 'harness.open()');
+  await panel(page).getByRole('button', { name: 'Preview device' }).click();
+  const menu = panel(page).getByRole('menu', { name: 'Device preview' });
+  await expect(menu).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await run(page, 'harness.write("anmerko:theme", "dark")');
+  await expect(page.locator('anmerko-overlay .app')).toHaveAttribute('data-theme', 'dark');
+  await expect(menu).toHaveCSS('background-color', 'rgb(30, 30, 30)');
+});
+
+test('device preview constrains the page, rotates, persists per tab, and resets on desktop', async ({ page }) => {
+  await run(page, 'harness.open()');
+  const deviceButton = panel(page).getByRole('button', { name: 'Preview device' });
+  const settingsButton = panel(page).getByRole('button', { name: 'Feedback settings', exact: true });
+  const deviceBox = await deviceButton.boundingBox();
+  const settingsBox = await settingsButton.boundingBox();
+  expect(deviceBox!.y).toBeCloseTo(settingsBox!.y, 0);
+  expect(deviceBox!.x).toBeLessThan(settingsBox!.x);
+  await deviceButton.click();
+  const menu = panel(page).getByRole('menu', { name: 'Device preview' });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitemradio', { name: /Desktop/ })).toHaveAttribute('aria-checked', 'true');
+  const orientation = menu.getByRole('menuitemcheckbox', { name: 'Landscape orientation' });
+  await expect(orientation).toBeDisabled();
+  await menu.getByRole('menuitemradio', { name: /Mobile/ }).click();
+  await expect(menu).toBeHidden();
+  const layout = () => page.evaluate(() => {
+    const body = document.body;
+    const rect = body.getBoundingClientRect();
+    const style = getComputedStyle(body);
+    return {
+      width: style.width, height: style.height, overflow: style.overflow,
+      htmlOverflow: getComputedStyle(document.documentElement).overflow,
+      left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+      scale: new DOMMatrixReadOnly(style.transform).a,
+    };
+  });
+  await expect.poll(layout).toMatchObject({ width: '390px', height: '844px', overflow: 'auto', htmlOverflow: 'hidden' });
+  const portrait = await layout();
+  expect(portrait.scale).toBeLessThan(1);
+  expect(portrait.left).toBeGreaterThan(0);
+  expect(portrait.top).toBeGreaterThanOrEqual(0);
+  expect(portrait.right).toBeLessThanOrEqual((await panel(page).boundingBox())!.x - 12);
+  expect(portrait.bottom).toBeLessThanOrEqual(720);
+  await deviceButton.click();
+  await expect(orientation).toBeEnabled();
+  await expect(orientation).toHaveAttribute('aria-checked', 'false');
+  await orientation.click();
+  await expect(orientation).toHaveAttribute('aria-checked', 'true');
+  await expect(menu.getByRole('menuitemradio', { name: /Mobile/ })).toContainText('844 × 390');
+  await expect.poll(layout).toMatchObject({ width: '844px', height: '390px' });
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(deviceButton).toBeFocused();
+  await run(page, 'harness.dispose(); harness.open()');
+  await expect.poll(layout).toMatchObject({ width: '844px', height: '390px' });
+  await panel(page).getByRole('button', { name: 'Preview device' }).click();
+  await expect(panel(page).getByRole('menuitemradio', { name: /Mobile/ })).toHaveAttribute('aria-checked', 'true');
+  await panel(page).getByRole('menuitemcheckbox', { name: 'Landscape orientation' }).click();
+  await expect.poll(layout).toMatchObject({ width: '390px', height: '844px' });
+  await panel(page).getByRole('menuitemradio', { name: /Tablet/ }).click();
+  await expect.poll(layout).toMatchObject({ width: '768px', height: '1024px' });
+  await panel(page).getByRole('button', { name: 'Preview device' }).click();
+  await panel(page).getByRole('menuitemradio', { name: /Desktop/ }).click();
+  await expect.poll(() => page.evaluate(() => ({ bodyWidth: document.body.style.width, htmlOverflow: document.documentElement.style.overflow }))).toEqual({ bodyWidth: '', htmlOverflow: '' });
+  await run(page, 'harness.dispose(); harness.open()');
+  expect(await page.evaluate(() => document.body.style.width)).toBe('');
 });

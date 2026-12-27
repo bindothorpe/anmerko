@@ -94,7 +94,7 @@ test('Chrome reloads new code without changing the ID, permissions, or saved dat
     catch (error) {
       const details = await context.newPage();
       await details.goto(`chrome://extensions/?id=${extensionId}`);
-      await details.getByRole('heading', {name:'anmerko', exact:true}).waitFor({timeout:5000});
+      await details.getByRole('heading', {name:'Anmerko+', exact:true}).waitFor({timeout:5000});
       t.diagnostic(await details.locator('body').ariaSnapshot());
       throw error;
     }

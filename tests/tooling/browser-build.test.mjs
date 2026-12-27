@@ -32,13 +32,13 @@ test('browser manifests keep the shared permissions, version, and Firefox identi
   assert.equal(firefox.version, version);
   assert.deepEqual(firefox.background, { scripts: ['background.js'] });
   assert.equal(firefox.browser_specific_settings.gecko.id, 'briefmark@briefmark.app');
-  assert.equal(firefox.name, 'anmerko');
-  assert.equal(firefox.sidebar_action.default_title, 'anmerko');
+  assert.equal(firefox.name, 'Anmerko+');
+  assert.equal(firefox.sidebar_action.default_title, 'Anmerko+');
   assert.equal(firefox.browser_specific_settings.gecko.strict_min_version, '142.0');
   assert.equal(firefox.browser_specific_settings.gecko_android.strict_min_version, '142.0');
   assert.deepEqual(firefox.browser_specific_settings.gecko.data_collection_permissions, { required: ['none'] });
   assert.equal(firefox.sidebar_action.default_panel, 'sidebar.html');
-  assert.equal(firefox.sidebar_action.default_title, 'anmerko');
+  assert.equal(firefox.sidebar_action.default_title, 'Anmerko+');
   assert.equal(firefox.sidebar_action.open_at_install, false);
   assert.deepEqual(firefox.permissions, ['activeTab', 'scripting', 'storage', 'clipboardWrite']);
   assert.equal(firefox.minimum_chrome_version, undefined);
@@ -61,6 +61,8 @@ test('supported browser targets build clean resources and reject development hel
   const root = await mkdtemp(join(tmpdir(), 'anmerko-browser-build-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const file of ['src', 'public', 'package.json']) await cp(file, join(root, file), { recursive: true });
+  await mkdir(join(root, 'node_modules'), { recursive: true });
+  await cp(resolve('node_modules/diff'), join(root, 'node_modules/diff'), { recursive: true });
   const build = args => exec(process.execPath, [resolve('scripts/extension/build.mjs'), ...args], { cwd: root });
   await mkdir(join(root, 'dist'));
   await writeFile(join(root, 'dist/keep.txt'), 'existing Chrome build');
@@ -109,6 +111,8 @@ test('the listed and unlisted Firefox review source archives reproduce their exp
   for (const file of ['src', 'public', 'package.json', 'package-lock.json', 'tsconfig.json', 'LICENSE', 'scripts/extension/build.mjs', 'scripts/extension/build-version.mjs', 'scripts/extension/browser-targets.mjs']) {
     await cp(file, join(root, file), { recursive: true });
   }
+  await mkdir(join(root, 'node_modules'), { recursive: true });
+  await cp(resolve('node_modules/diff'), join(root, 'node_modules/diff'), { recursive: true });
   for (const releaseVersion of [version, `${version}.1`]) {
     const env = { ...process.env, RELEASE_VERSION: releaseVersion };
     await exec(process.execPath, [resolve('scripts/extension/build.mjs'), '--firefox'], { cwd: root, env });
@@ -117,7 +121,10 @@ test('the listed and unlisted Firefox review source archives reproduce their exp
     await exec('unzip', ['-q', join(root, `artifacts/anmerko-${releaseVersion}-firefox-source.zip`), '-d', unpacked]);
     assert.match(await readFile(join(unpacked, 'README-SOURCE.md'), 'utf8'), new RegExp(`RELEASE_VERSION=${releaseVersion.replaceAll('.', '\\.')}`));
     // Use the installed, locked dependencies without downloading another copy.
-    await symlink(resolve('node_modules'), join(unpacked, 'node_modules'), 'junction');
+    await mkdir(join(unpacked, 'node_modules'), { recursive: true });
+    await cp(resolve('node_modules/diff'), join(unpacked, 'node_modules/diff'), { recursive: true });
+    await symlink(resolve('node_modules/esbuild'), join(unpacked, 'node_modules/esbuild'), 'junction');
+    await symlink(resolve('node_modules/@esbuild'), join(unpacked, 'node_modules/@esbuild'), 'junction');
     await exec(process.execPath, [join(unpacked, 'scripts/extension/build.mjs'), '--firefox'], { cwd: unpacked, env });
     for (const file of await readdir(join(root, 'dist-firefox'), { recursive: true, withFileTypes: true })) {
       if (!file.isFile()) continue;

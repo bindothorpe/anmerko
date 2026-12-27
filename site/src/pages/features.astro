@@ -11,7 +11,7 @@ const CLIP_V = 9;
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="What anmerko does: element, screenshot, full-page screenshot, and page comments, optional component hints, agent-ready exports, and direct send to a local Claude Code session.">
+  <meta name="description" content="What anmerko does: element, screenshot, full-page screenshot, and page comments, optional component hints, agent-ready exports, and direct send to a local Claude Code or Codex session.">
   <link rel="canonical" href="https://anmerko.com/features/">
   <meta property="og:title" content="anmerko — Features">
   <meta property="og:description" content="Point at what should change, add context, and hand your AI agent a clean brief.">
@@ -144,7 +144,8 @@ const CLIP_V = 9;
           <h2 id="agent-exports">Hand your agent a clean brief</h2>
           <p>Choose <strong>This page</strong> or <strong>All pages</strong> (the default), then <strong>Copy Prompt</strong> for Markdown with your feedback, page URLs, and captured context — or <strong>Download Markdown + Images</strong> for a ZIP with matching PNGs.</p>
           <ul>
-            <li><strong>Send to Agent</strong> copies the prompt, injects it into a running Claude Code CLI session through an optional local bridge, and deletes the sent comments only after the bridge accepts them. Run <code>npm run agent:bridge</code> and save its URL and token under <a href="/docs/settings/#agent-bridge">Settings → Agent Bridge</a>.</li>
+            <li><strong>Send to Agent</strong> copies the prompt, injects it into a running Claude Code or Codex CLI session through an optional local bridge, and deletes the sent comments only after the bridge accepts them. Run <code>npm run agent:bridge</code> (or add <code>-- --provider codex</code>) and save its URL and token under <a href="/docs/settings/#agent-bridge">Settings → Agent Bridge</a>.</li>
+            <li>With the bridge connected, the <strong>Chat</strong> tab follows that session's transcript and lets you send a message from a growing composer — no new session is started. It shows messages and tool calls, not terminal menus or permission prompts.</li>
             <li>The bridge stays on <code>127.0.0.1</code>. Screenshot images still need the ZIP; a failed send keeps your comments.</li>
             <li>Customizable prompt preamble under <a href="/docs/settings/#prompt-preamble">Settings</a>; see a <a href="/docs/example-prompt/">real example prompt</a> exported from Salad Recipe Finder.</li>
           </ul>

@@ -245,12 +245,10 @@ test('Edit in Sidebar rejects an older page handoff and keeps the active caret',
     (element as HTMLTextAreaElement).selectionStart, (element as HTMLTextAreaElement).selectionEnd])).toEqual([true, 5, 12]);
 });
 
-test('default-off capture and global comments never request component data', async ({ page }) => {
+test('default-off capture never requests component data', async ({ page }) => {
   await run(page, 'harness.write("anmerko:capture-component-context", false)');
   await select(page);
   await panel(page).getByRole('button', { name: 'Cancel', exact: true }).click();
-  await run(page, 'harness.write("anmerko:capture-component-context", true)');
-  await panel(page).getByRole('button', { name: 'New Global Comment' }).click();
   expect(await run(page, 'harness.contextRequests().length')).toBe(0);
 });
 

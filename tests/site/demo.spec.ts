@@ -23,12 +23,13 @@ test('the built demo exposes the current shared settings and comment actions', a
     await expect(panel(page).getByLabel('Prompt Preamble', { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
-  await panel(page).getByRole('button', { name: 'Feedback settings', exact: true }).click();
+  await panel(page).getByRole('button', { name: 'Back', exact: false }).click();
   await expect(support).toBeHidden();
-  await panel(page).getByRole('button', { name: 'New Global Comment' }).click();
-  await panel(page).getByLabel('Comment', { exact: true }).fill('Feedback on the whole page.');
+  await panel(page).getByRole('button', { name: 'Select Element' }).click();
+  await page.locator('#headline').click();
+  await panel(page).getByLabel('Comment', { exact: true }).fill('Feedback on the headline.');
   await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(panel(page).locator('.note')).toContainText('Feedback on the whole page.');
+  await expect(panel(page).locator('.note')).toContainText('Feedback on the headline.');
 });
 
 test('lazy demo uses the real comment-to-prompt flow and retains only the current session', async ({ page }) => {
@@ -43,8 +44,8 @@ test('lazy demo uses the real comment-to-prompt flow and retains only the curren
   await expect(page.getByRole('button', { name: 'Reset demo' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Try the Demo' }).click();
   await expect(panel(page)).toBeVisible();
-  const capture = panel(page).getByRole('button', { name: 'Take Screenshot' });
-  await expect(capture).toBeDisabled();
+  const capture = panel(page).locator('.capture');
+  await expect(capture).toBeHidden();
   await expect(capture).toHaveAttribute('title', 'Screenshots require the extension');
   await panel(page).getByRole('button', { name: 'Select Element' }).click();
   await page.locator('#headline').click();

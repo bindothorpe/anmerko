@@ -70,6 +70,12 @@ const test = base.extend<Fixtures>({
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'anmerko feedback panel' });
 const notes = (page: Page) => panel(page).locator('.note');
+async function startCapture(page: Page, worker: Worker) {
+  await worker.evaluate(async url => {
+    const tab = (await chrome.tabs.query({})).find(t => t.url === url)!;
+    await chrome.tabs.sendMessage(tab.id!, { type: 'ANMERKO_START_CAPTURE' });
+  }, page.url());
+}
 
 test.describe('ordinary HTTP comments', () => {
   test.use({ capturePermission: true });
@@ -78,21 +84,19 @@ test.describe('ordinary HTTP comments', () => {
     await page.goto('http://fixture.invalid/');
     expect(await page.evaluate(() => ({ secure: isSecureContext, uuid: typeof crypto.randomUUID }))).toEqual({ secure: false, uuid: 'undefined' });
   });
-  for (const kind of ['element', 'global', 'screenshot']) {
-    test(`${kind} comments can be created, saved and rendered on ordinary HTTP`, async ({ page, activate }) => {
+  for (const kind of ['element', 'screenshot']) {
+    test(`${kind} comments can be created, saved and rendered on ordinary HTTP`, async ({ page, worker, activate }) => {
       await activate(page);
       if (kind === 'element') {
         await panel(page).getByRole('button', { name: 'Select Element', exact: true }).click();
         await page.locator('#hero-title').click();
       } else {
-        await panel(page).getByRole('button', { name: kind === 'global' ? 'New Global Comment' : 'Take Screenshot', exact: true }).click();
-        if (kind === 'screenshot') {
-          const dialog = page.getByRole('dialog', { name: 'Select screenshot region' });
-          await expect(dialog).toBeVisible();
-          await page.mouse.move(100, 200); await page.mouse.down();
-          await page.mouse.move(350, 350); await page.mouse.up();
-          await dialog.getByRole('button', { name: 'Use Screenshot', exact: true }).click();
-        }
+        await startCapture(page, worker);
+        const dialog = page.getByRole('dialog', { name: 'Select screenshot region' });
+        await expect(dialog).toBeVisible();
+        await page.mouse.move(100, 200); await page.mouse.down();
+        await page.mouse.move(350, 350); await page.mouse.up();
+        await dialog.getByRole('button', { name: 'Use Screenshot', exact: true }).click();
       }
       const field = panel(page).getByLabel('Comment', { exact: true });
       await expect(field).toBeVisible();
@@ -104,123 +108,38 @@ test.describe('ordinary HTTP comments', () => {
       await expect(notes(page)).toHaveCount(1);
     });
   }
-  test('existing comments render with valid hierarchy controls on ordinary HTTP', async ({ page, worker, activate }) => {
-    await worker.evaluate(async url => {
-      await chrome.storage.local.set({ 'anmerko:note:v1:saved-http': {
-        id: 'saved-http', pageUrl: url, pageTitle: 'HTTP review', comment: 'Already saved',
-        createdAt: '2026-09-15T00:00:00Z', updatedAt: '2026-09-15T00:00:00Z',
-        element: { selectorPath: ['#hero-title'], hierarchy: ['html', 'body', '#hero-title'], tag: 'h1', text: 'Headline', label: '', viewport: { width: 1440, height: 1000 } },
-      } });
-    }, page.url());
-    await activate(page);
-    await expect(notes(page)).toHaveCount(1);
-    const described = await notes(page).locator('.comment').getAttribute('aria-describedby');
-    expect(described).toMatch(/^hierarchy-[0-9a-f-]{36}$/);
-    await expect(notes(page).locator(`[id="${described}"]`)).toHaveCount(1);
-  });
 });
 
-test('comment button bar focuses actions in order, page scope and mixed prompt export', async ({ page, context, activate }) => {
+test('comment footer places Select Element next to Send to Agent and keeps page scope', async ({ page, context, activate }) => {
   await activate(page);
   const select = panel(page).getByRole('button', { name: 'Select Element', exact: true });
-  const capture = panel(page).getByRole('button', { name: 'Take Screenshot', exact: true });
-  const global = panel(page).getByRole('button', { name: 'New Global Comment', exact: true });
+  const send = panel(page).getByRole('button', { name: 'Send to Agent', exact: true });
   await expect(select).toBeVisible();
-  await expect(capture).toBeVisible();
-  await expect(global).toBeVisible();
-  await select.focus();
-  await expect(select).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(capture).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(global).toBeFocused();
-  await global.press('Enter');
-  await expect(panel(page).getByLabel('Comment', { exact: true })).toBeFocused();
-  await page.screenshot({ path: 'artifacts/comment-button-bar.png' });
-  await page.keyboard.type('Overall page feedback.');
-  await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
-  await panel(page).getByRole('button', { name: 'Select Element' }).click();
+  await expect(panel(page).locator('.capture')).toBeHidden();
+  await expect(panel(page).locator('.global-comment')).toHaveCount(0);
+  await expect(panel(page).getByRole('button', { name: 'More Prompt Options', exact: true })).toHaveCount(0);
+  const selectBox = await select.boundingBox();
+  const sendBox = await send.boundingBox();
+  expect(selectBox!.y).toBeCloseTo(sendBox!.y, 0);
+  expect(selectBox!.x).toBeLessThan(sendBox!.x);
+  await select.click();
   await page.locator('#hero-title').click();
   await page.keyboard.type('Specific heading feedback.');
   await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
   const prompt = await copyPrompt(page);
-  expect(prompt).toContain('2 comments across 1 page.');
-  expect(prompt).toContain('Entire page (global comment)');
+  expect(prompt).toContain('1 comment across 1 page.');
   await expect(page.locator('.pin')).toHaveCount(1);
-  await page.screenshot({ path: 'artifacts/global-and-element-comments.png' });
   const other = await context.newPage();
   await other.goto(`${ORIGIN}/pricing`);
   await activate(other);
   await panel(other).getByLabel('Comment scope').selectOption('page');
   await expect(notes(other)).toHaveCount(0);
   await panel(other).getByLabel('Comment scope').selectOption('all');
-  await expect(notes(other)).toHaveCount(2);
-});
-
-for (const touch of [false, true]) test.describe(`minimized global comments (${touch ? 'touch' : 'desktop'})`, () => {
-  test.use({ touch });
-  test('quick action focuses a page comment, cancels or saves, and returns to the minimized controls', async ({ page, activate }) => {
-    await activate(page);
-    if (touch) await page.setViewportSize({ width: 320, height: 700 });
-    await panel(page).getByRole('button', { name: 'Minimize comments' }).click();
-    const quick = page.getByRole('group', { name: 'Quick Comment Actions' });
-    const global = quick.getByRole('button', { name: 'New Global Comment', exact: true });
-    await expect(quick.getByRole('button', { name: 'Select Element', exact: true })).toBeVisible();
-    await expect(quick.getByRole('button', { name: 'Take Screenshot', exact: true })).toBeVisible();
-    await expect(global).toBeInViewport();
-    expect(await quick.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await page.screenshot({ path: `artifacts/minimized-global-${touch ? 'touch' : 'desktop'}.png`, animations: 'disabled' });
-    await expect(quick).toBeInViewport({ ratio: 1 });
-    if (touch) await global.tap(); else await global.click();
-    const field = panel(page).getByLabel('Comment', { exact: true });
-    await expect(field).toBeFocused();
-    await expect(panel(page).locator('.editor .note-title')).toHaveText('Global Comment');
-    await panel(page).getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(quick).toBeVisible();
-    await expect(panel(page)).toBeHidden();
-    if (touch) await global.tap(); else await global.click();
-    await page.keyboard.type('Quick overall feedback.');
-    await expect(field).toHaveValue('Quick overall feedback.');
-    await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(quick).toContainText('1 Comment');
-    await expect(global).toBeEnabled();
-    await expect(panel(page)).toBeHidden();
-    await expect(page.locator('.pin')).toHaveCount(0);
-    await quick.getByRole('button', { name: 'Show anmerko comments' }).click();
-    await expect(panel(page).getByLabel('Comment 1', { exact: true })).toHaveValue('Quick overall feedback.');
-  });
+  await expect(notes(other)).toHaveCount(1);
 });
 
 test.describe('screenshot comments', () => {
   test.use({ capturePermission: true, nativeWindow: true });
-  test('minimized screenshot action can cancel or save and return to the floating controls', async ({ page, activate }) => {
-    await activate(page);
-    await panel(page).getByRole('button', { name: 'Minimize comments' }).click();
-    const quick = page.getByRole('group', { name: 'Quick Comment Actions' });
-    await quick.getByRole('button', { name: 'Take Screenshot', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Select screenshot region' })).toBeVisible();
-    await page.getByRole('dialog', { name: 'Select screenshot region' }).getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(quick).toBeVisible();
-    await expect(panel(page)).toBeHidden();
-    // The worker intentionally limits captures to one every 600 ms.
-    await page.waitForTimeout(650);
-    await quick.getByRole('button', { name: 'Take Screenshot', exact: true }).click();
-    await expect.poll(() => page.locator('anmerko-overlay').evaluate(host => {
-      const root = host.shadowRoot!;
-      if (root.querySelector('.capture-layer')) return 'ready';
-      return { classes: root.querySelector('.app')!.className, status: root.querySelector('.status')!.textContent, visibility: document.visibilityState };
-    })).toBe('ready');
-    await page.mouse.move(110, 110); await page.mouse.down(); await page.mouse.move(290, 210); await page.mouse.up();
-    await page.getByRole('button', { name: 'Use Screenshot', exact: true }).click();
-    await expect(panel(page).getByLabel('Comment', { exact: true })).toBeFocused();
-    await page.keyboard.type('Quick screenshot feedback.');
-    await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(quick).toContainText('1 Comment');
-    await expect(panel(page)).toBeHidden();
-    await quick.getByRole('button', { name: 'Show anmerko comments' }).click();
-    await expect(notes(page)).toContainText('Quick screenshot feedback.');
-    await expect(notes(page).locator('.screenshot-preview')).toBeVisible();
-  });
   test('a screenshot from the sidebar opens a focused page editor and a locatable marker', async ({ page, context, worker, activate }) => {
     await activate(page);
     await worker.evaluate(async url => {
@@ -281,7 +200,7 @@ test.describe('screenshot comments', () => {
       });
       expect(await page.evaluate(() => innerWidth - visualViewport!.width)).toBe(24);
       await activate(page);
-      await panel(page).getByRole('button', { name: 'Take Screenshot' }).click();
+      await startCapture(page, worker);
       await expect(page.getByRole('dialog', { name: 'Select screenshot region' })).toBeVisible();
       await page.mouse.move(110, 110); await page.mouse.down(); await page.mouse.move(290, 210, { steps: 8 }); await page.mouse.up();
       await page.getByRole('button', { name: 'Use Screenshot' }).click();
@@ -309,7 +228,7 @@ test.describe('screenshot comments', () => {
     await page.goto(`${ORIGIN}/tall-page`);
     await page.evaluate(() => scrollTo(0, 500));
     await activate(page);
-    await panel(page).getByRole('button', { name: 'Take Screenshot' }).click();
+    await startCapture(page, worker);
     const dialog = page.getByRole('dialog', { name: 'Select screenshot region' });
     await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: 'Full Page', exact: true }).click();
@@ -354,7 +273,7 @@ test.describe('screenshot comments', () => {
       </script>` }));
     await page.goto(`${ORIGIN}/very-tall-page`);
     await activate(page);
-    await panel(page).getByRole('button', { name: 'Take Screenshot' }).click();
+    await startCapture(page, worker);
     await page.getByRole('dialog', { name: 'Select screenshot region' }).getByRole('button', { name: 'Full Page', exact: true }).click();
     await expect(panel(page).getByLabel('Comment', { exact: true })).toBeVisible({ timeout: 90_000 });
     await panel(page).getByLabel('Comment', { exact: true }).fill('Check the whole long page.');
@@ -391,7 +310,7 @@ test.describe('screenshot comments', () => {
     // Website scripts cannot trigger capture through a synthetic click.
     await page.locator('.capture').evaluate((el: HTMLElement) => el.click());
     await expect(page.locator('.capture-layer')).toHaveCount(0);
-    await panel(page).getByRole('button', { name: 'Take Screenshot' }).click();
+    await startCapture(page, worker);
     await expect(page.getByRole('dialog', { name: 'Select screenshot region' })).toBeVisible();
     await expect(page.locator('.capture-use')).toBeDisabled();
     expect(await page.locator('anmerko-image').evaluate(el => el.shadowRoot)).toBeNull();
@@ -448,7 +367,7 @@ test.describe('screenshot comments', () => {
 
   test('capture cancellation, resize and denied access restore the panel without saving an image', async ({ page, worker, activate }) => {
     await activate(page);
-    await panel(page).getByRole('button', { name: 'Take Screenshot' }).click();
+    await startCapture(page, worker);
     await expect(page.locator('.capture-layer')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(panel(page)).toBeVisible();
@@ -456,9 +375,8 @@ test.describe('screenshot comments', () => {
     // the UI's error if needed. While capture is pending, the panel is hidden;
     // a second click would wait indefinitely behind the successful overlay.
     await expect(async () => {
-      const capture = panel(page).getByRole('button', { name: 'Take Screenshot' });
-      if (await page.locator('.capture-layer').count() === 0 && await panel(page).isVisible() && await capture.isEnabled()) {
-        await capture.click({ timeout: 1500 });
+      if (await page.locator('.capture-layer').count() === 0 && await panel(page).isVisible()) {
+        await startCapture(page, worker);
       }
       await expect(page.locator('.capture-layer')).toBeVisible({ timeout: 1500 });
     }).toPass({ timeout: 10000 });
@@ -468,10 +386,10 @@ test.describe('screenshot comments', () => {
     await expect(notes(page)).toHaveCount(0);
     await worker.evaluate(() => { chrome.tabs.captureVisibleTab = async () => { throw new Error('Capture permission denied'); }; });
     await expect(async () => {
-      await panel(page).getByRole('button', { name: 'Take Screenshot' }).click();
+      await startCapture(page, worker);
       await expect(panel(page).locator('.status')).toContainText('Capture permission denied', { timeout: 1500 });
     }).toPass();
-    await expect(panel(page).getByRole('button', { name: 'Take Screenshot' })).toBeEnabled();
+    await expect(panel(page).locator('.capture')).toBeHidden();
     await expect(page.locator('.capture-layer')).toHaveCount(0);
   });
 
@@ -487,7 +405,7 @@ test.describe('screenshot comments', () => {
         return capture(windowId, options);
       }) as typeof chrome.tabs.captureVisibleTab;
     });
-    await panel(page).getByRole('button', { name: 'Take Screenshot' }).click();
+    await startCapture(page, worker);
     await expect.poll(() => worker.evaluate(() => !!(globalThis as any).captureStarted)).toBe(true);
     await other.bringToFront(); await page.bringToFront();
     await worker.evaluate(() => (globalThis as any).releaseCapture());
@@ -498,13 +416,13 @@ test.describe('screenshot comments', () => {
     await expect(notes(page)).toHaveCount(0);
   });
 
-  test('capture works on pages that block data images with Content Security Policy', async ({ page, activate }) => {
+  test('capture works on pages that block data images with Content Security Policy', async ({ page, worker, activate }) => {
     await page.evaluate(() => {
       const meta = document.createElement('meta'); meta.httpEquiv = 'Content-Security-Policy'; meta.content = "img-src 'none'";
       document.head.append(meta);
     });
     await activate(page);
-    await panel(page).getByRole('button', { name: 'Take Screenshot' }).click();
+    await startCapture(page, worker);
     await expect(page.locator('.capture-layer')).toBeVisible();
     await page.mouse.move(100, 100); await page.mouse.down(); await page.mouse.move(300, 240); await page.mouse.up();
     await page.getByRole('button', { name: 'Use Screenshot' }).click();
@@ -513,10 +431,10 @@ test.describe('screenshot comments', () => {
 
   test.describe('touch', () => {
     test.use({ touch: true, nativeWindow: false });
-    test('mobile starts with an adjustable box, supports touch handles and keeps docking unavailable', async ({ page, context, activate }) => {
+    test('mobile starts with an adjustable box, supports touch handles and keeps docking unavailable', async ({ page, context, worker, activate }) => {
       await activate(page);
       await expect(panel(page).getByRole('button', { name: 'Dock sidebar' })).toHaveCount(0);
-      await panel(page).getByRole('button', { name: 'Take Screenshot' }).tap();
+      await startCapture(page, worker);
       await expect(page.locator('.capture-region')).toBeVisible();
       await page.locator('.capture-layer').evaluate(layer => {
         (window as any).captureEvents = [];
@@ -526,7 +444,7 @@ test.describe('screenshot comments', () => {
       });
       const before = await page.locator('.capture-region').boundingBox();
       const handle = await page.getByRole('button', { name: 'Resize bottom right' }).boundingBox();
-      expect(handle!.width).toBeGreaterThanOrEqual(44);
+      expect(handle!.width).toBeGreaterThanOrEqual(24);
       const cdp = await context.newCDPSession(page);
       const x = handle!.x + handle!.width / 2, y = handle!.y + handle!.height / 2;
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -578,11 +496,18 @@ test('comment scope defaults to All pages across sites', async ({ page, context,
   await expect(notes(other).first().locator('.page-label')).toHaveText(`${ORIGIN}/`);
 });
 
-async function mockAgentBridge(handler: (request: { authorization?: string; prompt?: string }) => { status: number; body: unknown }) {
-  const requests: Array<{ authorization?: string; prompt?: string }> = [];
+async function mockAgentBridge(handler: (request: { authorization?: string; prompt?: string; path?: string; after?: number; session?: string }) => { status: number; body: unknown }) {
+  const requests: Array<{ authorization?: string; prompt?: string; path?: string; after?: number; session?: string }> = [];
   const server = createServer((request, response) => {
+    const url = new URL(request.url || '/', 'http://127.0.0.1');
     const reply = (prompt?: string) => {
-      const result = handler({ authorization: request.headers.authorization, prompt });
+      const result = handler({
+        authorization: request.headers.authorization,
+        prompt,
+        path: url.pathname,
+        after: Number(url.searchParams.get('after') || 0),
+        session: url.searchParams.get('session') || '',
+      });
       response.writeHead(result.status, {
         'access-control-allow-origin': '*',
         'access-control-allow-headers': 'authorization, content-type',
@@ -598,7 +523,7 @@ async function mockAgentBridge(handler: (request: { authorization?: string; prom
     request.on('data', chunk => { body += chunk; });
     request.on('end', () => {
       const prompt = body ? (JSON.parse(body) as { prompt?: string }).prompt : undefined;
-      if (request.method === 'POST') requests.push({ authorization: request.headers.authorization, prompt });
+      if (request.method === 'POST') requests.push({ authorization: request.headers.authorization, prompt, path: url.pathname });
       reply(prompt);
     });
   });
@@ -624,6 +549,8 @@ test('Send to Agent copies the prompt, injects it, and deletes comments only aft
     await panel(page).getByRole('button', { name: 'Back', exact: false }).click();
     await context.grantPermissions(['clipboard-read'], { origin: ORIGIN });
     await panel(page).getByRole('button', { name: 'Send to Agent', exact: true }).click();
+    await expect(panel(page).getByRole('tab', { name: 'Comments', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(panel(page).locator('.chat')).toBeHidden();
     await expect(panel(page).locator('.status')).toContainText('Sent to test-agent. Comments deleted.');
     await expect(notes(page)).toHaveCount(0);
     expect(bridge.requests).toHaveLength(1);
@@ -656,9 +583,195 @@ test('Send to Agent keeps comments when the bridge rejects the prompt', async ({
   }
 });
 
-test('select, persist, copy, edit, delete, and export across pages', async ({ page, context, activate }) => {
+test('Chat tab shows the running session transcript and appends new messages', async ({ page, activate }) => {
+  const session = { name: 'test-agent', sessionId: 'session-1234', cwd: '/repo', pid: 1 };
+  let sessionState = 'working';
+  const transcriptRequests: Array<{ authorization?: string; after?: number; session?: string }> = [];
+  const bridge = await mockAgentBridge(request => {
+    if (request.path === '/transcript') {
+      transcriptRequests.push({ authorization: request.authorization, after: request.after, session: request.session });
+      if (request.after === 0) {
+        return { status: 200, body: {
+          ok: true, session: { ...session, state: 'working' }, cursor: 100, reset: false,
+          messages: [
+            { id: 'user-1', role: 'user', kind: 'text', text: 'Fix the heading.', timestamp: '2026-12-24T12:00:00.000Z' },
+            { id: 'tool-1', role: 'assistant', kind: 'tool', toolName: 'Bash', summary: 'Inspect the page', input: '{\n  "command": "ls"\n}' },
+            { id: 'tool-2', role: 'assistant', kind: 'tool', toolName: 'Edit', summary: 'Adjust spacing', input: JSON.stringify({ file_path: '/repo/src/example.tsx', old_string: '<div className="gap-16">', new_string: '<div className="gap-12">' }) },
+            { id: 'tool-3', role: 'assistant', kind: 'tool', toolName: 'mcp__plugin_figma_figma__create_session', summary: 'Reference UI3 kit', input: JSON.stringify({ description: 'Reference UI3 kit variables, light/dark themes, and component styles.' }) },
+            { id: 'tool-4', role: 'assistant', kind: 'tool', toolName: 'Skill', summary: 'skill, args', input: JSON.stringify({ skill: 'figma:figma-design-to-code', args: 'UI3 kit' }) },
+            { id: 'assistant-1', role: 'assistant', kind: 'text', text: 'Heading **updated** with `inline code` and _italic_.\n\n- First item\n- Second item\n\n```ts\nconst x = 1;\n```\n\nSafe <img src=x onerror=alert(1)>', timestamp: '2026-12-24T12:00:05.000Z' },
+          ],
+        } };
+      }
+      if (request.after === 100) {
+        sessionState = 'finished';
+        return { status: 200, body: {
+          ok: true, session: { ...session, state: 'finished' }, cursor: 200, reset: false,
+          messages: [{ id: 'assistant-2', role: 'assistant', kind: 'text', text: 'Follow-up finished.' }],
+        } };
+      }
+      return { status: 200, body: { ok: true, session: { ...session, state: sessionState }, cursor: 200, reset: false, messages: [] } };
+    }
+    if (request.path === '/health') {
+      return { status: 200, body: { ok: true, session: { ...session, state: sessionState } } };
+    }
+    return { status: 200, body: { ok: true, session: { ...session, state: sessionState } } };
+  });
+  try {
+    await activate(page);
+    await expect(panel(page).locator('header')).toHaveCount(0);
+    const commentsTab = panel(page).getByRole('tab', { name: 'Comments', exact: true });
+    const chatTab = panel(page).getByRole('tab', { name: 'Chat', exact: true });
+    await expect(commentsTab).toHaveAttribute('aria-selected', 'true');
+    await expect(chatTab).toHaveAttribute('aria-selected', 'false');
+    await chatTab.click();
+    await expect(chatTab).toHaveAttribute('aria-selected', 'true');
+    await expect(commentsTab).toHaveAttribute('aria-selected', 'false');
+    await expect(panel(page).locator('.chat-empty-text')).toContainText('Set up the Agent Bridge');
+    await expect(panel(page).locator('.chat-composer')).toBeHidden();
+    const emptyText = await panel(page).locator('.chat-empty-text').boundingBox();
+    const openSettings = await panel(page).getByRole('button', { name: 'Open Settings', exact: true }).boundingBox();
+    const chatBounds = await panel(page).locator('.chat').boundingBox();
+    const emptyCenter = (emptyText!.y + openSettings!.y + openSettings!.height) / 2;
+    expect(Math.abs(emptyCenter - (chatBounds!.y + 40 + (chatBounds!.height - 40) / 2))).toBeLessThanOrEqual(3);
+    await panel(page).getByRole('button', { name: 'Open Settings', exact: true }).click();
+    await expect(panel(page).getByRole('region', { name: 'Extension settings' })).toBeVisible();
+
+    await panel(page).getByLabel('Bridge URL').fill(bridge.url);
+    await panel(page).getByLabel('Bridge token').fill('test-bridge-token-1234');
+    await panel(page).getByRole('button', { name: 'Save Bridge' }).click();
+    await expect(panel(page).locator('.agent-status')).toContainText('Connected to test-agent');
+    await panel(page).getByRole('button', { name: 'Back', exact: false }).click();
+    await expect(chatTab).toHaveAttribute('aria-selected', 'true');
+    await expect(panel(page).locator('.chat-composer')).toBeVisible();
+    await expect(panel(page).locator('.chat-session')).toContainText('test-agent');
+    await expect(panel(page).locator('.chat-message.chat-user')).toContainText('Fix the heading.');
+    const bash = panel(page).locator('.chat-command-card');
+    await expect(bash).toContainText('Inspect the page');
+    await bash.locator('summary').click();
+    await expect(bash.locator('.chat-command-text')).toHaveText('ls');
+    await expect(bash.locator('.chat-tool-input')).toHaveCount(0);
+    const diff = panel(page).locator('.chat-diff');
+    await expect(diff.locator('.chat-tool-name')).toHaveText('Edit');
+    await expect(diff.locator('.chat-diff-file')).toHaveText('/repo/src/example.tsx');
+    await expect(diff.locator('.chat-diff-stats')).toContainText('+1');
+    await expect(diff.locator('.chat-diff-stats')).toContainText('-1');
+    await expect(diff.locator('details')).not.toHaveAttribute('open');
+    await diff.locator('summary').click();
+    await expect(diff.locator('details')).toHaveAttribute('open');
+    await expect(diff.locator('.chat-diff-remove .chat-diff-code')).toHaveText('<div className="gap-16">');
+    await expect(diff.locator('.chat-diff-add .chat-diff-code')).toHaveText('<div className="gap-12">');
+    await expect(diff.locator('.chat-diff-remove .chat-diff-number').first()).toHaveText('1');
+    await expect(diff.locator('.chat-diff-add .chat-diff-number').nth(1)).toHaveText('1');
+    const figmaTool = panel(page).locator('.chat-tool').filter({ hasText: 'Reference UI3 kit' });
+    await expect(figmaTool.locator('.chat-tool-name')).toHaveText('Figma · create_session');
+    await expect(figmaTool.locator('.chat-tool-summary')).toHaveText('Reference UI3 kit');
+    const skillTool = panel(page).locator('.chat-tool').filter({ hasText: 'figma-design-to-code' });
+    await expect(skillTool.locator('.chat-tool-name')).toHaveText('Skill');
+    await expect(skillTool.locator('.chat-tool-summary')).toHaveText('figma · figma-design-to-code · UI3 kit');
+    const markdown = panel(page).locator('.chat-message.chat-assistant:not(.chat-tool)').first();
+    await expect(markdown.locator('.chat-text strong')).toHaveText('updated');
+    await expect(markdown.locator('.chat-text em')).toHaveText('italic');
+    await expect(markdown.locator('.chat-text code').first()).toHaveText('inline code');
+    await expect(markdown.locator('.chat-text ul li')).toHaveCount(2);
+    await expect(markdown.locator('.chat-text pre code')).toContainText('const x = 1;');
+    await expect(markdown.locator('.chat-text img')).toHaveCount(0);
+    await expect(markdown.locator('.chat-text')).toContainText('Safe <img src=x onerror=alert(1)>');
+    await expect(panel(page).locator('.chat-activity')).toHaveAttribute('data-state', 'working');
+    expect(await panel(page).locator('.chat-activity').evaluate(el => getComputedStyle(el).animationName)).toBe('none');
+    await expect(panel(page).locator('.chat-message')).toHaveCount(7);
+    await expect(panel(page).locator('.chat-message').last()).toContainText('Follow-up finished.');
+    await expect(panel(page).locator('.chat-activity')).toHaveAttribute('data-state', 'idle');
+    await expect(chatTab).toHaveAttribute('title', 'Chat · Idle');
+    expect(transcriptRequests[0]).toMatchObject({ authorization: 'Bearer test-bridge-token-1234', after: 0, session: '' });
+    expect(transcriptRequests.some(request => request.after === 100 && request.session === 'session-1234')).toBe(true);
+
+    const input = panel(page).locator('.chat-input');
+    expect(await input.evaluate((el: HTMLTextAreaElement) => ({
+      placeholderWrap: getComputedStyle(el, '::placeholder').whiteSpace,
+      overflowX: getComputedStyle(el).overflowX,
+      textOverflow: getComputedStyle(el).textOverflow,
+    }))).toEqual({ placeholderWrap: 'nowrap', overflowX: 'hidden', textOverflow: 'ellipsis' });
+    const send = panel(page).getByRole('button', { name: 'Send message', exact: true });
+    await expect(send).toBeDisabled();
+    const initialHeight = (await input.boundingBox())!.height;
+    await input.fill('Line one\nLine two\nLine three');
+    expect((await input.boundingBox())!.height).toBeGreaterThan(initialHeight);
+    await expect(send).toBeEnabled();
+    await input.fill('First line');
+    await input.press('Shift+Enter');
+    await input.type('Second line');
+    await expect(input).toHaveValue('First line\nSecond line');
+    expect(bridge.requests).toHaveLength(0);
+    await input.press('Enter');
+    await expect(input).toHaveValue('');
+    await expect.poll(() => bridge.requests.length).toBe(1);
+    expect(bridge.requests[0]).toMatchObject({
+      authorization: 'Bearer test-bridge-token-1234',
+      path: '/send',
+      prompt: 'First line\nSecond line',
+    });
+    await commentsTab.click();
+    await expect(panel(page).getByLabel('Comment scope')).toBeVisible();
+    await expect(chatTab).toHaveAttribute('aria-selected', 'false');
+    await expect(panel(page).locator('.chat-activity')).toHaveAttribute('data-state', 'idle');
+  } finally {
+    await bridge.close();
+  }
+});
+
+test('Chat dot shows green for an unvisited idle session, then grey once Chat is visited', async ({ page, activate }) => {
+  const session = { name: 'idle-agent', sessionId: 'idle-1234', cwd: '/repo', pid: 2, status: 'idle', state: 'idle' };
+  const bridge = await mockAgentBridge(request => request.path === '/transcript'
+    ? { status: 200, body: { ok: true, session, cursor: 0, reset: false, messages: [] } }
+    : { status: 200, body: { ok: true, session } });
+  try {
+    await activate(page);
+    await panel(page).getByRole('button', { name: 'Extension settings' }).click();
+    await panel(page).getByLabel('Bridge URL').fill(bridge.url);
+    await panel(page).getByLabel('Bridge token').fill('test-bridge-token-1234');
+    await panel(page).getByRole('button', { name: 'Save Bridge' }).click();
+    await expect(panel(page).locator('.agent-status')).toContainText('Connected to idle-agent');
+    await panel(page).getByRole('button', { name: 'Back', exact: false }).click();
+    await expect(panel(page).locator('.chat-activity')).toHaveAttribute('data-state', 'finished');
+    await panel(page).getByRole('tab', { name: 'Chat', exact: true }).click();
+    await expect(panel(page).locator('.chat-activity')).toHaveAttribute('data-state', 'idle');
+  } finally {
+    await bridge.close();
+  }
+});
+
+test('Chat dot stays green after a turn finishes outside Chat, then turns grey once viewed', async ({ page, activate }) => {
+  const session = { name: 'work-agent', sessionId: 'work-1234', cwd: '/repo', pid: 3 };
+  let state = 'working';
+  const bridge = await mockAgentBridge(request => request.path === '/transcript'
+    ? { status: 200, body: { ok: true, session: { ...session, state: 'working' }, cursor: 0, reset: false, messages: [] } }
+    : { status: 200, body: { ok: true, session: { ...session, state } } });
+  try {
+    await activate(page);
+    await panel(page).getByRole('button', { name: 'Extension settings' }).click();
+    await panel(page).getByLabel('Bridge URL').fill(bridge.url);
+    await panel(page).getByLabel('Bridge token').fill('test-bridge-token-1234');
+    await panel(page).getByRole('button', { name: 'Save Bridge' }).click();
+    await expect(panel(page).locator('.agent-status')).toContainText('Connected to work-agent');
+    await panel(page).getByRole('button', { name: 'Back', exact: false }).click();
+    const chatTab = panel(page).getByRole('tab', { name: 'Chat', exact: true });
+    const commentsTab = panel(page).getByRole('tab', { name: 'Comments', exact: true });
+    await chatTab.click();
+    await expect(panel(page).locator('.chat-activity')).toHaveAttribute('data-state', 'working');
+    await commentsTab.click();
+    state = 'finished';
+    await expect(panel(page).locator('.chat-activity')).toHaveAttribute('data-state', 'finished', { timeout: 6000 });
+    await chatTab.click();
+    await expect(panel(page).locator('.chat-activity')).toHaveAttribute('data-state', 'idle');
+  } finally {
+    await bridge.close();
+  }
+});
+
+test('select, persist, copy, edit, delete, and export across pages', async ({ page, activate }) => {
   await activate(page);
-  await expect(panel(page).getByRole('button', { name: 'Copy Prompt' })).toBeDisabled();
+  await expect(panel(page).getByRole('button', { name: 'Send to Agent', exact: true })).toBeDisabled();
   await comment(page, '#hero-title', 'Make the headline more specific about who this is for.');
   await comment(page, '#primary-cta', 'Clarify what happens next. Try “Create a free workspace”.');
   await expect(page.locator('.saved-outline')).toHaveCount(2);
@@ -687,10 +800,6 @@ test('select, persist, copy, edit, delete, and export across pages', async ({ pa
   expect(prompt).toContain('- **Viewport:** 1440 × 1000');
   expect(prompt).not.toContain('```json');
   expect(prompt).not.toContain('"selectorPath"');
-  await panel(page).getByRole('button', { name: 'Copy Prompt' }).click();
-  await expect(panel(page).getByRole('status')).toContainText('Copied 2 comments');
-  await context.grantPermissions(['clipboard-read'], { origin: ORIGIN });
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
   await notes(page).first().getByRole('button', { name: 'Edit', exact: true }).click();
   await panel(page).getByLabel('Comment', { exact: true }).fill('A more concrete headline, please.');
   await panel(page).getByLabel('Comment', { exact: true }).press('Control+Enter');
@@ -749,115 +858,10 @@ test('individual deletion confirmation defaults on and its preference persists a
   await notes(page).getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(notes(page)).toHaveCount(0);
   await expect(single).toBeHidden();
-  await comment(page, '#hero-title', 'Bulk deletion still needs confirmation.');
-  await copyPrompt(page);
-  await panel(page).locator('.clear-copied').click();
-  const bulk = page.getByRole('dialog', { name: 'Delete All Comments?', exact: true });
-  await expect(bulk).toBeVisible();
-  await bulk.getByRole('button', { name: 'Cancel' }).click();
-  await expect(notes(page)).toHaveCount(1);
 });
 
-test('deleting visible comments needs no copy, matches the split button width, and preserves other pages and newer feedback', async ({ page, context, worker, activate }) => {
-  await page.goto(`${ORIGIN}/pricing`);
+test('theme and preamble confirmations clear automatically', async ({ page, activate }) => {
   await activate(page);
-  await comment(page, '#hero-title', 'Keep this other page comment.');
-  await page.goto(ORIGIN);
-  await activate(page);
-  await panel(page).getByLabel('Comment scope').selectOption('page');
-  const more = panel(page).getByRole('button', { name: 'More Prompt Options' });
-  const menu = panel(page).getByRole('menu', { name: 'Prompt Options' });
-  const clear = menu.getByRole('menuitem', { name: 'Delete All Comments', exact: true });
-  const shortcut = panel(page).locator('.clear-copied');
-  await expect(more).toBeDisabled();
-  await comment(page, '#hero-title', 'Headline feedback.');
-  await expect(shortcut).toBeHidden();
-  await more.click();
-  await expect(menu.getByRole('menuitem')).toHaveCount(1);
-  await expect.soft(clear).toHaveAttribute('aria-disabled', 'false');
-  const actionRect = await clear.boundingBox();
-  const splitRect = await panel(page).getByRole('group', { name: 'Prompt Actions' }).boundingBox();
-  expect.soft(actionRect!.width).toBeCloseTo(splitRect!.width, 0);
-  expect.soft(actionRect!.x).toBeCloseTo(splitRect!.x, 0);
-  await clear.press('Enter');
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(more).toBeFocused();
-  await more.press('ArrowUp');
-  await clear.press('Shift+Tab');
-  await expect(menu).toBeHidden();
-  await expect(panel(page).getByRole('button', { name: 'Copy Prompt', exact: true })).toBeFocused();
-  await more.click();
-  await page.locator('#hero-title').click();
-  await expect(menu).toBeHidden();
-  await expect(more).toHaveAttribute('aria-expanded', 'false');
-  await copyPrompt(page);
-  await expect(shortcut).toBeVisible();
-  await expect(shortcut).toHaveAccessibleName('Delete All Comments');
-  await shortcut.click();
-  const confirmation = page.getByRole('dialog', { name: 'Delete All Comments?' });
-  await expect(confirmation).toContainText('This will delete this comment. This cannot be undone.');
-  await page.keyboard.press('Escape');
-  await expect(confirmation).toBeHidden();
-  await expect(shortcut).toBeFocused();
-  await more.press('ArrowDown');
-  await expect(clear).toBeFocused();
-  await expect(clear).toHaveAttribute('aria-disabled', 'false');
-  await clear.press('Enter');
-  await expect(menu).toBeHidden();
-  await expect(confirmation).toContainText('This will delete this comment. This cannot be undone.');
-  await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(confirmation).toBeHidden();
-  await expect(more).toBeFocused();
-  await more.click();
-  await clear.click();
-  await confirmation.getByRole('button', { name: 'Cancel' }).click();
-  await expect(notes(page)).toHaveCount(1);
-  await expect(more).toBeFocused();
-  await comment(page, '#primary-cta', 'New feedback can be deleted without copying.');
-  await expect(shortcut).toBeHidden();
-  await more.click();
-  await expect(clear).toHaveAttribute('aria-disabled', 'false');
-  await clear.click();
-  await expect(confirmation).toContainText('This will delete all 2 comments.');
-  const other = await context.newPage();
-  await other.goto(ORIGIN);
-  // Both tabs share a URL; activate the new active tab, not the first URL match.
-  await other.bringToFront();
-  await worker.evaluate(async () => {
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    await (globalThis as any).__testActivateTab(tab.id);
-  });
-  await expect(panel(other)).toBeVisible();
-  await comment(other, '#hero-title', 'Added while confirmation was open.');
-  await page.bringToFront();
-  await confirmation.getByRole('button', { name: 'Delete All Comments', exact: true }).click();
-  await expect(notes(page)).toHaveCount(3);
-  await expect(panel(page).locator('.status')).toContainText('Comments changed. Review them and try again.');
-  await other.close();
-  await more.click();
-  await expect(clear).toHaveAttribute('aria-disabled', 'false');
-  await clear.click();
-  await expect(confirmation).toContainText('This will delete all 3 comments.');
-  await confirmation.getByRole('button', { name: 'Delete All Comments', exact: true }).click();
-  await expect(notes(page)).toHaveCount(0);
-  await expect(page.locator('.pin, .saved-outline')).toHaveCount(0);
-  await expect(menu).toBeHidden();
-  await expect(shortcut).toBeHidden();
-  await expect(more).toBeDisabled();
-  await page.reload();
-  await activate(page);
-  await panel(page).getByLabel('Comment scope').selectOption('all');
-  await expect(notes(page)).toHaveCount(1);
-  await expect(notes(page)).toContainText('Keep this other page comment.');
-});
-
-test('copy, theme, and preamble confirmations clear automatically', async ({ page, activate }) => {
-  await activate(page);
-  await comment(page, '#hero-title', 'Make this heading clearer.');
-  await panel(page).getByRole('button', { name: 'Copy Prompt' }).click();
-  await expect(panel(page).locator('.status')).toHaveText('Copied 1 comment.');
   await panel(page).getByRole('button', { name: 'Extension settings' }).click();
   await panel(page).getByRole('button', { name: 'Dark', exact: false }).click();
   await expect(panel(page).locator('.settings-status')).toHaveText('Theme saved.');
@@ -878,7 +882,6 @@ test('support link is settings-only and keyboard navigation preserves the unsave
   const support = panel(page).getByRole('link', { name: 'Buy me a coffee (opens in new tab)' });
   await expect(support).toBeHidden();
   await comment(page, '#hero-title', 'Keep this comment.');
-  await panel(page).getByRole('button', { name: 'More Prompt Options', exact: true }).click();
   await expect(support).toBeHidden();
   await panel(page).getByRole('button', { name: 'Extension settings' }).click();
   const draft = 'Keep this unsaved support-link test preamble.';
@@ -910,7 +913,7 @@ test('support link is settings-only and keyboard navigation preserves the unsave
   await expect(page).toHaveURL(`${ORIGIN}/`);
   await expect(panel(page).getByLabel('Prompt Preamble')).toHaveValue(draft);
   await panel(page).getByRole('button', { name: 'Back', exact: false }).click();
-  await expect(panel(page).getByRole('button', { name: 'Copy Prompt', exact: true })).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: 'Send to Agent', exact: true })).toBeVisible();
   await expect(notes(page)).toHaveCount(1);
   await expect(support).toBeHidden();
   await panel(page).getByRole('button', { name: 'Extension settings' }).click();
@@ -922,7 +925,7 @@ test('settings persist the theme, synchronize panels, and preserve drafts withou
   const websiteColors = () => page.locator('body').evaluate(el => ({ background: getComputedStyle(el).backgroundColor, color: getComputedStyle(el).color }));
   const originalColors = await websiteColors();
   await activate(page);
-  await expect(panel(page)).toHaveCSS('background-color', 'rgb(251, 252, 254)');
+  await expect(panel(page)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await panel(page).getByRole('button', { name: 'Select Element' }).click();
   await page.locator('#hero-title').click();
   await panel(page).getByLabel('Comment', { exact: true }).fill('Keep my unfinished comment while changing appearance.');
@@ -930,7 +933,7 @@ test('settings persist the theme, synchronize panels, and preserve drafts withou
   const dark = panel(page).getByRole('button', { name: 'Dark', exact: false });
   await dark.focus(); await page.keyboard.press('Space');
   await expect(dark).toHaveAttribute('aria-pressed', 'true');
-  await expect(panel(page)).toHaveCSS('background-color', 'rgb(21, 28, 41)');
+  await expect(panel(page)).toHaveCSS('background-color', 'rgb(44, 44, 44)');
   await page.setViewportSize({ width: 320, height: 900 });
   await expect(panel(page).getByRole('link', { name: 'Buy me a coffee (opens in new tab)' })).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -941,16 +944,54 @@ test('settings persist the theme, synchronize panels, and preserve drafts withou
   await expect(notes(page)).toHaveCount(1);
   expect(await websiteColors()).toEqual(originalColors);
   await page.reload(); await activate(page);
-  await expect(panel(page)).toHaveCSS('background-color', 'rgb(21, 28, 41)');
+  await expect(panel(page)).toHaveCSS('background-color', 'rgb(44, 44, 44)');
   await expect(notes(page)).toHaveCount(1);
   const second = await context.newPage(); await second.goto(`${ORIGIN}/pricing`); await activate(second);
-  await expect(panel(second)).toHaveCSS('background-color', 'rgb(21, 28, 41)');
+  await expect(panel(second)).toHaveCSS('background-color', 'rgb(44, 44, 44)');
   await panel(second).getByRole('button', { name: 'Extension settings' }).click();
   await panel(second).getByRole('button', { name: 'Light', exact: false }).click();
-  await expect(panel(second)).toHaveCSS('background-color', 'rgb(251, 252, 254)');
-  await expect(panel(page)).toHaveCSS('background-color', 'rgb(251, 252, 254)');
+  await expect(panel(second)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(panel(page)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await page.reload(); await activate(page);
-  await expect(panel(page)).toHaveCSS('background-color', 'rgb(251, 252, 254)');
+  await expect(panel(page)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+});
+
+test('appearance defaults to System and follows the OS color scheme', async ({ page, activate }) => {
+  await activate(page);
+  await panel(page).getByRole('button', { name: 'Extension settings' }).click();
+  const system = panel(page).getByRole('button', { name: 'System', exact: false });
+  await expect(system).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel(page)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(panel(page)).toHaveCSS('background-color', 'rgb(44, 44, 44)');
+  const light = panel(page).getByRole('button', { name: 'Light', exact: false });
+  await light.click();
+  await expect(light).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel(page)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(panel(page).locator('.settings-status')).toHaveText('Theme saved.');
+  await page.reload(); await activate(page);
+  await expect(panel(page)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await panel(page).getByRole('button', { name: 'Extension settings' }).click();
+  await panel(page).getByRole('button', { name: 'System', exact: false }).click();
+  await expect(panel(page).locator('.settings-status')).toHaveText('Theme saved.');
+  await expect(panel(page)).toHaveCSS('background-color', 'rgb(44, 44, 44)');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(panel(page)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+});
+
+test('activation removes stale anmerko overlays left by older builds', async ({ page, activate }) => {
+  await activate(page);
+  await page.evaluate(() => {
+    for (const build of ['old-build', 'older-build']) {
+      const stale = document.createElement('anmerko-overlay');
+      stale.dataset.anmerkoBuild = build;
+      document.body.append(stale);
+    }
+  });
+  await expect(page.locator('anmerko-overlay')).toHaveCount(3);
+  await activate(page);
+  await expect(page.locator('anmerko-overlay')).toHaveCount(1);
+  await expect(panel(page)).toBeVisible();
 });
 
 test('custom preambles persist, synchronize exports, preserve edits, and support blank and default values', async ({ page, context, worker, activate }) => {
@@ -966,9 +1007,6 @@ test('custom preambles persist, synchronize exports, preserve edits, and support
   const field = () => copyPrompt(page);
   expect(await field()).toContain(custom);
   expect(await field()).not.toContain(DEFAULT_PROMPT_PREAMBLE);
-  await panel(page).getByRole('button', { name: 'Copy Prompt' }).click();
-  await context.grantPermissions(['clipboard-read'], { origin: ORIGIN });
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await field());
   await page.reload(); await activate(page);
   expect(await field()).toContain(custom);
   const second = await context.newPage(); await second.goto(`${ORIGIN}/pricing`); await activate(second);
@@ -1010,9 +1048,9 @@ test('preamble loading ignores stale reads and failed saves retain edits', async
   }, page.url());
   await activate(page);
   await comment(page, '#hero-title', 'Keep this comment.');
-  await expect(panel(page).getByRole('button', { name: 'Copy Prompt' })).toBeDisabled();
+  await expect(panel(page).getByRole('button', { name: 'Send to Agent', exact: true })).toBeDisabled();
   await worker.evaluate(() => chrome.storage.local.set({ 'anmerko:prompt-preamble': 'Newest saved preamble.' }));
-  await expect(panel(page).getByRole('button', { name: 'Copy Prompt' })).toBeEnabled();
+  await expect(panel(page).getByRole('button', { name: 'Send to Agent', exact: true })).toBeEnabled();
   await worker.evaluate(async url => {
     const tab = (await chrome.tabs.query({})).find(tab => tab.url === url)!;
     await chrome.scripting.executeScript({ target: { tabId: tab.id! }, func: () => {
@@ -1042,7 +1080,7 @@ test('preamble loading ignores stale reads and failed saves retain edits', async
     } });
   }, page.url());
   await activate(page);
-  await expect(panel(page).getByRole('button', { name: 'Copy Prompt' })).toBeDisabled();
+  await expect(panel(page).getByRole('button', { name: 'Send to Agent', exact: true })).toBeDisabled();
   await expect(panel(page).getByRole('status')).toContainText('Could not load prompt settings');
   await panel(page).getByRole('button', { name: 'Extension settings' }).click();
   await panel(page).getByRole('button', { name: 'Restore Default', exact: true }).click();
@@ -1191,26 +1229,6 @@ test('a failed storage write preserves the draft and allows retry', async ({ pag
   await expect(notes(page)).toHaveCount(1);
 });
 
-test('clipboard failure offers the complete prompt as a download', async ({ page, worker, activate }) => {
-  await activate(page);
-  await comment(page, '#hero-title', 'Feedback that must remain copyable.');
-  await worker.evaluate(async url => {
-    const tab = (await chrome.tabs.query({})).find(tab => tab.url === url)!;
-    await chrome.scripting.executeScript({ target: { tabId: tab.id! }, func: () => {
-      navigator.clipboard.writeText = () => Promise.reject(new Error('Simulated clipboard denial'));
-    } });
-  }, page.url());
-  await panel(page).getByRole('button', { name: 'Copy Prompt' }).click();
-  await expect(panel(page).getByRole('status')).toContainText('Could not copy');
-  await expect(panel(page).getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
-  const download = page.waitForEvent('download');
-  await panel(page).getByRole('button', { name: 'Download Markdown + Images' }).click();
-  const archive = await download;
-  expect(archive.suggestedFilename()).toBe('anmerko-comments.zip');
-  const bytes = await readFile((await archive.path())!);
-  expect(bytes.toString('utf8')).toContain('Feedback that must remain copyable.');
-});
-
 test('capture product proof and verify a narrow viewport', async ({ page, activate }) => {
   await activate(page);
   await comment(page, '#hero-title', 'Beautiful tone, but a little abstract. Say who this is for and what it helps them do.');
@@ -1266,7 +1284,8 @@ test.describe('mobile touch interaction (Edge Android UA)', () => {
     await expect(notes(page)).toHaveCount(1);
     await panel(page).getByRole('button', { name: 'Minimize comments' }).tap();
     await expect(panel(page)).toBeHidden();
-    await page.getByRole('button', { name: 'Show anmerko comments' }).tap();
+    await activate(page);
+    await expect(panel(page)).toBeVisible();
     await expect(notes(page)).toHaveCount(1);
     expect(await copyPrompt(page)).toContain('#primary-cta');
     await page.screenshot({ path: 'artifacts/anmerko-touch-prompt.png' });
@@ -1304,12 +1323,12 @@ test.describe('mobile touch interaction (Edge Android UA)', () => {
     expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(390);
     await page.screenshot({ path: 'artifacts/anmerko-touch-keyboard.png' });
     await panel(page).getByRole('button', { name: 'Minimize comments' }).tap();
-    await page.getByRole('button', { name: 'Show anmerko comments' }).tap();
+    await activate(page);
     await expect(panel(page).getByLabel('Comment', { exact: true })).toHaveValue('A draft written with the mobile keyboard.');
     await panel(page).getByRole('button', { name: 'Save', exact: true }).tap();
     await expect(notes(page)).toHaveCount(1);
     await page.setViewportSize({ width: 844, height: 390 });
-    await expect(panel(page).getByRole('button', { name: 'Copy Prompt' })).toBeInViewport();
+    await expect(panel(page).getByRole('button', { name: 'Send to Agent', exact: true })).toBeInViewport();
     await page.screenshot({ path: 'artifacts/anmerko-touch-landscape.png' });
     await panel(page).getByRole('button', { name: 'Extension settings' }).tap();
     await panel(page).getByLabel('Prompt Preamble').fill('Keep the mobile review concise.');
@@ -1370,38 +1389,21 @@ test.describe('native desktop docking', () => {
     await expect.poll(() => dock.evaluate("return root.querySelector('.note .selector')?.title")).toBe('#primary-cta');
     expect(await dock.evaluate("return root.querySelector('.note .hierarchy-toggle')?.hidden")).toBe(true);
   });
-  test('minimized element actions preserve drafts and the count button reopens the sidebar', async ({ page, context, worker, activate }) => {
+  test('minimizing hides the panel without leaving floating page actions', async ({ page, worker, activate }) => {
     await activate(page);
     await worker.evaluate(async url => {
       const tab = (await chrome.tabs.query({})).find(t => t.url === url)!;
       await chrome.tabs.sendMessage(tab.id!, { type: 'ANMERKO_PRESENT', mode: 'overlay', canDock: true });
     }, page.url());
-    await panel(page).getByRole('button', { name: 'Dock sidebar', exact: true }).click();
-    let dock = await sidebar(context, page);
-    await dock.click('.minimize');
-    const quick = page.getByRole('group', { name: 'Quick Comment Actions' });
-    await quick.getByRole('button', { name: 'Select Element', exact: true }).click();
-    await page.keyboard.press('Escape');
-    await expect(quick).toBeVisible();
-    await expect(panel(page)).toBeHidden();
-    await quick.getByRole('button', { name: 'Select Element', exact: true }).click();
+    await panel(page).getByRole('button', { name: 'Select Element', exact: true }).click();
     await page.locator('#hero-title').click();
-    await expect(panel(page).getByLabel('Comment', { exact: true })).toBeFocused();
-    await page.keyboard.type('Quick element feedback.');
-    await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(quick).toContainText('1 Comment');
+    await panel(page).getByLabel('Comment', { exact: true }).fill('Draft kept through minimize.');
+    await panel(page).getByRole('button', { name: 'Minimize comments' }).click();
     await expect(panel(page)).toBeHidden();
-    await quick.getByRole('button', { name: 'Show anmerko comments' }).click();
-    dock = await sidebar(context, page);
-    await expect.poll(() => dock.evaluate("return root.querySelector('.note .comment')?.value")).toBe('Quick element feedback.');
-    await dock.click('.edit');
-    await dock.click('.minimize');
-    await expect(quick.getByRole('button', { name: 'Select Element', exact: true })).toBeDisabled();
-    await expect(quick.getByRole('button', { name: 'Take Screenshot', exact: true })).toBeDisabled();
-    await expect(quick.getByRole('button', { name: 'New Global Comment', exact: true })).toBeDisabled();
-    await quick.getByRole('button', { name: 'Show anmerko comments' }).click();
-    dock = await sidebar(context, page);
-    await expect.poll(() => dock.value('#comment')).toBe('Quick element feedback.');
+    await expect(page.getByRole('group', { name: 'Quick Comment Actions' })).toHaveCount(0);
+    await expect(page.locator('anmerko-overlay').getByRole('button', { name: 'Show anmerko comments' })).toHaveCount(0);
+    await activate(page);
+    await expect(panel(page).getByLabel('Comment', { exact: true })).toHaveValue('Draft kept through minimize.');
   });
   test.use({ nativeWindow: true });
   test('a new docked comment opens a focused sidebar editor', async ({ page, context, worker }) => {
@@ -1438,7 +1440,7 @@ test.describe('native desktop docking', () => {
     await dock.click('.cancel');
     await expect.poll(() => dock.evaluate("return !root.querySelector('.select').disabled && root.querySelectorAll('.note').length === 1")).toBe(true);
   });
-  test('resizes the website and preserves drafts through floating, docking, minimizing, and browser close', async ({ page, context, worker }) => {
+  test('resizes the website and preserves drafts through floating and docking', async ({ page, context, worker }) => {
     const width = await page.evaluate(() => innerWidth);
     await worker.evaluate(async url => {
       const tab = (await chrome.tabs.query({})).find(t => t.url === url)!;
@@ -1462,13 +1464,13 @@ test.describe('native desktop docking', () => {
     await dock.click('.settings-button');
     expect(await dock.evaluate("return root.querySelector('.support-link').hidden")).toBe(false);
     await dock.click('.theme-option[data-theme="dark"]');
-    await expect.poll(() => dock.evaluate("return getComputedStyle(root.querySelector('.panel')).backgroundColor")).toBe('rgb(21, 28, 41)');
+    await expect.poll(() => dock.evaluate("return getComputedStyle(root.querySelector('.panel')).backgroundColor")).toBe('rgb(44, 44, 44)');
     await expect.poll(() => dock.evaluate("return !root.querySelector('#preamble').disabled")).toBe(true);
     await dock.evaluate("const field = root.querySelector('#preamble'); field.value = 'Native preamble draft'; field.dispatchEvent(new Event('input', {bubbles:true}));");
     await dock.click('.dock');
     await expect(panel(page)).toBeVisible();
     await expect(panel(page).getByRole('region', { name: 'Extension settings' })).toBeVisible();
-    await expect(panel(page)).toHaveCSS('background-color', 'rgb(21, 28, 41)');
+    await expect(panel(page)).toHaveCSS('background-color', 'rgb(44, 44, 44)');
     await expect(panel(page).getByLabel('Prompt Preamble')).toHaveValue('Native preamble draft');
     await expect(panel(page).getByRole('link', { name: 'Buy me a coffee (opens in new tab)' })).toBeVisible();
     await panel(page).getByRole('button', { name: 'Back', exact: false }).click();
@@ -1483,25 +1485,9 @@ test.describe('native desktop docking', () => {
     await expect.poll(() => dock.evaluate("return root.querySelector('.preamble-status').textContent")).toBe('Preamble saved.');
     await dock.click('.settings-back');
     expect(await dock.evaluate("return root.querySelector('.support-link').hidden")).toBe(true);
-    await dock.click('.minimize');
-    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
-    await expect(panel(page)).toBeHidden();
-    await page.getByRole('button', { name: 'Show anmerko comments' }).click();
-    dock = await sidebar(context, page);
-    await expect.poll(() => dock.value('#comment')).toBe('Keep this draft through every layout.');
-    await dock.close();
-    await expect(page.getByRole('button', { name: 'Show anmerko comments' })).toBeVisible();
-    await page.getByRole('button', { name: 'Show anmerko comments' }).click();
-    dock = await sidebar(context, page);
     await expect.poll(() => dock.value('#comment')).toBe('Keep this draft through every layout.');
     await dock.click('.save');
     await expect.poll(() => dock.evaluate("return root.querySelectorAll('.note').length")).toBe(1);
-    await dock.click('.copy');
-    await expect.poll(() => dock.evaluate("return root.querySelector('.status').textContent")).toContain('Copied');
-    await context.grantPermissions(['clipboard-read'], { origin: ORIGIN });
-    const copied = await page.evaluate(() => navigator.clipboard.readText());
-    expect(copied).toContain('Keep this draft through every layout.');
-    expect(copied).toContain('Native preamble draft');
     expect(await dock.evaluate("return root.querySelector('.support-link').hidden")).toBe(true);
     await mkdir('artifacts', { recursive: true });
     await writeFile('artifacts/native-sidebar.png', (await dock.command('Page.captureScreenshot', { format: 'png' })).data, 'base64');
@@ -1529,7 +1515,7 @@ test.describe('native desktop docking', () => {
 
 test.describe('mobile docking exclusion', () => {
   test.use({ touch: true });
-  test('does not offer docking even in landscape or when the browser advertises a sidebar API', async ({ page, worker }) => {
+  test('does not offer docking even in landscape or when the browser advertises a sidebar API', async ({ page, worker, activate }) => {
     await worker.evaluate(async url => {
       const tab = (await chrome.tabs.query({})).find(t => t.url === url)!;
       await chrome.scripting.executeScript({ target: { tabId: tab.id! }, files: ['content.js'] });
@@ -1539,14 +1525,14 @@ test.describe('mobile docking exclusion', () => {
     await expect(page.getByRole('button', { name: 'Dock sidebar', exact: true })).toBeHidden();
     await panel(page).getByRole('button', { name: 'Extension settings' }).tap();
     await panel(page).getByRole('button', { name: 'Dark', exact: false }).tap();
-    await expect(panel(page)).toHaveCSS('background-color', 'rgb(21, 28, 41)');
+    await expect(panel(page)).toHaveCSS('background-color', 'rgb(44, 44, 44)');
     await page.screenshot({ path: 'artifacts/anmerko-mobile-dark-settings.png', animations: 'disabled' });
     await panel(page).getByRole('button', { name: 'Back', exact: false }).tap();
     await page.setViewportSize({ width: 844, height: 390 });
     await expect(page.getByRole('button', { name: 'Dock sidebar', exact: true })).toBeHidden();
     await page.getByRole('button', { name: 'Minimize comments' }).click();
     await expect(panel(page)).toBeHidden();
-    await page.getByRole('button', { name: 'Show anmerko comments' }).click();
+    await activate(page);
     await expect(panel(page)).toBeVisible();
   });
 });

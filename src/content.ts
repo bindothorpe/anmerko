@@ -1,21 +1,40 @@
-import { AGENT_BRIDGE_TOKEN_KEY, AGENT_BRIDGE_URL_KEY, DEFAULT_AGENT_BRIDGE_URL, normalizeAgentBridgeToken, normalizeAgentBridgeUrl } from './agent-bridge';
+import { AGENT_BRIDGE_TOKEN_KEY, AGENT_BRIDGE_URL_KEY, DEFAULT_AGENT_BRIDGE_URL, normalizeAgentBridgeToken, normalizeAgentBridgeUrl, type AgentActivityState, type AgentChatMessage, type AgentSession } from './agent-bridge';
 import { COMPONENT_CONTEXT_DEFAULT, COMPONENT_CONTEXT_KEY, normalizeComponentContext } from './component-context';
 import { componentContextCapture } from './component-context-capture';
 import { createSupportIcon } from './support-icon';
+import { renderChatMarkdown } from './chat-markdown';
+import { createToolCommand, createToolDiff } from './chat-diff';
 import { icon, renderIcons } from './icons';
 import { createCommentCard } from './comment-card';
 import { privateImage, selectScreenshot } from './screenshot';
 import { downloadFile, feedbackArchive } from './export';
-import type { ComponentContextUpdate, Controller, DraftTargetIdentity, PresentationMode, Runtime, ViewState } from './runtime';
+import type { ComponentContextUpdate, Controller, DeviceOrientation, DevicePreset, DraftTargetIdentity, PresentationMode, Runtime, ViewState } from './runtime';
 import { statusMessage } from './status';
-import { splitMenu } from './split-menu';
 import { createUuid } from './uuid';
 import { buildPrompt, captureElement, DEFAULT_PROMPT_PREAMBLE, elementHierarchy, pageUrl, readNotes, removeNote, resolveElement, samePage, saveNote, shorten, STORAGE_PREFIX, type Note } from './core';
+import { normalizeThemePreference, onSystemThemeChange, resolveTheme, THEME_KEY, type ThemePreference } from './theme';
 
-type Theme = 'light' | 'dark';
-const THEME_KEY = 'anmerko:theme';
+// Side-by-side comments and chat start once the panel is at least this wide.
+const WIDE_LAYOUT_MIN_WIDTH = 500;
+// Stamped on the overlay host so a fresh content script can purge leftover
+// overlays from older builds or invalidated extension contexts.
+export const OVERLAY_BUILD = 'ui3-2026-12-27';
 const PREAMBLE_KEY = 'anmerko:prompt-preamble';
 const CONFIRM_DELETE_KEY = 'anmerko:confirm-comment-deletion';
+const DEVICE_PREVIEW_KEY = 'anmerko:device-preview';
+const DEVICE_SIZES: Record<Exclude<DevicePreset, 'desktop'>, Record<DeviceOrientation, [number, number]>> = {
+  tablet: { portrait: [768, 1024], landscape: [1024, 768] },
+  mobile: { portrait: [390, 844], landscape: [844, 390] },
+};
+function storedDeviceState(): { device: DevicePreset; orientation: DeviceOrientation } {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(DEVICE_PREVIEW_KEY) || 'null') as { device?: unknown; orientation?: unknown } | null;
+    return {
+      device: saved?.device === 'tablet' || saved?.device === 'mobile' ? saved.device : 'desktop',
+      orientation: saved?.orientation === 'landscape' ? 'landscape' : 'portrait',
+    };
+  } catch { return { device: 'desktop', orientation: 'portrait' }; }
+}
 type PendingDeletion = { kind: 'all'; notes: Note[] } | { kind: 'single'; note: Note };
 export function mount(runtime: Runtime): Controller {
   const { store, presentation: integration } = runtime;
@@ -25,9 +44,9 @@ export function mount(runtime: Runtime): Controller {
     || (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches));
   let presentation: PresentationMode = native ? 'native' : 'overlay';
   let canDock = false;
-  let returnToDock = false;
   let applyingState = false;
   const host = document.createElement('anmerko-overlay');
+  host.dataset.anmerkoBuild = OVERLAY_BUILD;
   // Inline !important prevents ordinary page CSS from moving the extension host.
   host.style.cssText = 'all:initial!important;position:fixed!important;inset:0!important;width:0!important;height:0!important;z-index:2147483647!important;';
   const shadow = host.attachShadow({ mode: 'open' });
@@ -35,18 +54,46 @@ export function mount(runtime: Runtime): Controller {
   app.className = native ? 'app native' : 'app';
   app.innerHTML = `
     <aside class="panel" aria-label="anmerko feedback panel">
-      <header><span class="logo" aria-hidden="true">↗</span><div class="brand">anmerko</div><button class="icon-button settings-button" aria-label="Extension settings" title="Settings" aria-expanded="false" aria-controls="settings"><span data-icon="settings"></span></button><button class="icon-button dock" hidden aria-label="Dock sidebar" title="Dock sidebar"><span data-icon="pin"></span></button><button class="icon-button minimize" aria-label="Minimize comments" title="Minimize comments"><span data-icon="minus"></span></button><button class="icon-button close" aria-label="Close anmerko" title="Close anmerko"><span data-icon="close"></span></button></header>
-      <div class="scope-row"><select aria-label="Comment scope"><option value="all" selected>All pages</option><option value="page">This page</option></select><span class="count">0 comments</span></div>
-      <div class="content"><div class="editor-slot"></div><div class="notes"></div></div>
-      <section class="settings" id="settings" aria-label="Extension settings" hidden><div class="settings-heading"><button class="settings-back"><span data-icon="back"></span>Back</button><h1>Settings</h1></div><h2 id="theme-label">Appearance</h2><div class="theme-options" role="group" aria-labelledby="theme-label"><button class="theme-option" data-theme="light" aria-pressed="true"><span data-icon="sun"></span>Light</button><button class="theme-option" data-theme="dark" aria-pressed="false"><span data-icon="moon"></span>Dark</button></div><p class="settings-status" role="status" aria-live="polite"></p><section class="preferences" aria-labelledby="preferences-title"><h2 id="preferences-title">Preferences</h2><div class="preference-row"><span id="confirm-delete-label">Show individual comment deletion confirmation</span><button class="confirm-delete-toggle" role="switch" aria-checked="true" aria-labelledby="confirm-delete-label" disabled><span class="switch-track" aria-hidden="true"></span><span class="switch-value" aria-hidden="true">On</span></button></div><p class="preferences-status" role="status" aria-live="polite"></p><div class="preference-row component-context-preference"><span id="component-context-label">Capture component context</span><button class="component-context-toggle" role="switch" aria-checked="false" aria-labelledby="component-context-label" aria-describedby="component-context-help" disabled><span class="switch-track" aria-hidden="true"></span><span class="switch-value" aria-hidden="true">Off</span></button></div><p class="preference-help" id="component-context-help">Add React, Vue, Angular or Preact component names to new element comments when framework metadata is available, including deployments that retain Vue or Angular debug tools. Names can reveal application structure; Vue names may match source filename basenames. Source paths and files are not read. Review names before sharing. Turning this off leaves saved hints unchanged.</p><p class="component-context-status" role="status" aria-live="polite"></p></section><section class="agent-settings" aria-labelledby="agent-title"><h2 id="agent-title">Agent Bridge</h2><p class="preference-help" id="agent-help">Run <code>npm run agent:bridge</code> in your project, then paste the URL and token it prints. Send to Agent copies the prompt, sends it to your running Claude Code session, and deletes the sent comments.</p><label for="agent-url">Bridge URL</label><input id="agent-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:4319" aria-describedby="agent-help" disabled><label for="agent-token">Bridge token</label><input id="agent-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="agent-help" disabled><div class="agent-actions"><button class="primary save-agent" disabled><span data-icon="save"></span>Save Bridge</button></div><p class="agent-status" role="status" aria-live="polite"></p></section><div class="preamble-settings"><label for="preamble">Prompt Preamble</label><p id="preamble-help">Text before the comments. Markdown supported.</p><textarea id="preamble" rows="7" aria-describedby="preamble-help" spellcheck="false" disabled></textarea><div class="preamble-actions"><button class="primary save-preamble" disabled><span data-icon="save"></span>Save Preamble</button><button class="secondary reset-preamble" disabled><span data-icon="restore"></span>Restore Default</button></div><p class="preamble-status" role="status" aria-live="polite"></p></div></section>
+      <nav class="tabs" role="tablist" aria-label="anmerko views">
+        <button class="tab comments-tab" role="tab" id="comments-tab" aria-selected="true" aria-controls="comments-view" tabindex="0">Comments</button>
+        <button class="tab chat-tab" role="tab" id="chat-tab" aria-selected="false" aria-controls="chat-view" tabindex="-1" hidden>Chat<span class="chat-activity" data-state="unknown" aria-hidden="true"></span></button>
+        <div class="panel-controls"><button class="icon-button dock" hidden aria-label="Dock sidebar" title="Dock sidebar"><span data-icon="pin"></span></button><button class="icon-button minimize" aria-label="Minimize comments" title="Minimize comments"><span data-icon="minus"></span></button></div>
+        <button class="icon-button device-button" aria-label="Preview device" title="Preview device" aria-haspopup="menu" aria-expanded="false" aria-controls="device-menu"><span data-icon="device"></span></button>
+        <button class="icon-button settings-button" aria-label="Extension settings" title="Settings" aria-expanded="false" aria-controls="settings"><span data-icon="settings"></span></button>
+        <button class="icon-button close" aria-label="Close anmerko" title="Close anmerko"><span data-icon="close"></span></button>
+      </nav>
+      <div class="device-menu" id="device-menu" role="menu" aria-label="Device preview" hidden>
+        <button class="device-option" role="menuitemradio" aria-checked="true" data-device="desktop"><span class="device-option-name">Desktop</span><span class="device-option-size">Full size</span></button>
+        <button class="device-option" role="menuitemradio" aria-checked="false" data-device="tablet"><span class="device-option-name">Tablet</span><span class="device-option-size">768 × 1024</span></button>
+        <button class="device-option" role="menuitemradio" aria-checked="false" data-device="mobile"><span class="device-option-name">Mobile</span><span class="device-option-size">390 × 844</span></button>
+        <div class="device-divider" role="separator"></div>
+        <button class="device-orientation" role="menuitemcheckbox" aria-checked="false" aria-label="Landscape orientation"><span class="device-option-name">Orientation</span><span class="device-orientation-value">Portrait</span></button>
+      </div>
+      <div class="views">
+      <div class="comments-view" id="comments-view" role="tabpanel" aria-labelledby="comments-tab">
+        <div class="scope-row"><select aria-label="Comment scope"><option value="all" selected>All pages</option><option value="page">This page</option></select><span class="count">0 comments</span></div>
+        <div class="content"><div class="editor-slot"></div><div class="notes"></div></div>
       <p class="status" role="status" aria-live="polite"></p>
       <button class="danger-button clear-copied" hidden><span data-icon="trash"></span>Delete All Comments</button>
-      <footer><section class="intro" role="group" aria-label="Comment Actions"><button class="primary comment-action select" aria-label="Select Element" title="Select Element"><span data-icon="select"></span></button><button class="primary comment-action capture" aria-label="Take Screenshot" title="Take Screenshot"><span data-icon="camera"></span></button><button class="primary comment-action global-comment" aria-label="New Global Comment" title="New Global Comment"><span data-icon="comment-add"></span></button></section><div class="footer-buttons split-button" role="group" aria-label="Prompt Actions"><button class="primary copy split-main" disabled><span data-icon="copy"></span>Copy Prompt</button><button class="primary copy-options split-options" aria-label="More Prompt Options" title="More Prompt Options" aria-haspopup="menu" aria-expanded="false" aria-controls="copy-menu" disabled><span data-icon="chevron"></span></button><div class="copy-menu split-menu" id="copy-menu" role="menu" aria-label="Prompt Options" hidden><button class="danger-button delete-all" role="menuitem" tabindex="-1" aria-disabled="true"><span data-icon="trash"></span>Delete All Comments</button></div></div><button class="secondary send-agent" disabled><span data-icon="send"></span>Send to Agent</button><button class="text-button download" hidden><span data-icon="download"></span>Download Markdown + Images</button><a class="support-link" href="https://buymeacoffee.com/htxryan" target="_blank" rel="noopener noreferrer" aria-label="Buy me a coffee (opens in new tab)" hidden>Buy me a coffee</a></footer>
+      <footer><div class="footer-buttons" role="group" aria-label="Comment Actions"><button class="primary comment-action select" aria-label="Select Element" title="Select Element"><span data-icon="select"></span></button><button class="primary comment-action capture" aria-label="Take Screenshot" title="Take Screenshot" hidden><span data-icon="camera"></span></button><button class="primary copy" disabled><span data-icon="copy"></span>Copy Prompt</button><button class="primary send-agent" disabled>Send to Agent</button></div><button class="text-button download" hidden><span data-icon="download"></span>Download Markdown + Images</button></footer>
+      </div>
+      <section class="chat" id="chat-view" role="tabpanel" aria-labelledby="chat-tab" aria-label="Agent chat" hidden>
+        <div class="chat-head"><span class="chat-session">Agent</span></div>
+        <div class="chat-messages" role="log" aria-live="polite" aria-relevant="additions" tabindex="0" aria-label="Chat messages"></div>
+        <div class="chat-empty" hidden><p class="chat-empty-text"></p><button class="secondary open-agent-settings" type="button"><span data-icon="settings"></span>Open Settings</button></div>
+        <p class="chat-status" role="status" aria-live="polite"></p>
+        <form class="chat-composer">
+          <textarea class="chat-input" rows="1" aria-label="Message your agent" placeholder="Message your agent…" title="Enter to send, Shift+Enter for new line" spellcheck="true"></textarea>
+          <button class="primary chat-send" type="submit" aria-label="Send message" title="Send message"><span data-icon="send"></span></button>
+        </form>
+      </section>
+      </div>
+      <section class="settings" id="settings" aria-label="Extension settings" hidden><div class="settings-heading"><button class="settings-back"><span data-icon="back"></span>Back</button><h1>Settings</h1></div><h2 id="theme-label">Appearance</h2><div class="theme-options" role="group" aria-labelledby="theme-label"><button class="theme-option" data-theme="light" aria-pressed="false"><span data-icon="sun"></span>Light</button><button class="theme-option" data-theme="dark" aria-pressed="false"><span data-icon="moon"></span>Dark</button><button class="theme-option" data-theme="system" aria-pressed="true"><span data-icon="system"></span>System</button></div><p class="settings-status" role="status" aria-live="polite"></p><section class="preferences" aria-labelledby="preferences-title"><h2 id="preferences-title">Preferences</h2><div class="preference-row"><span id="confirm-delete-label">Show individual comment deletion confirmation</span><button class="confirm-delete-toggle" role="switch" aria-checked="true" aria-labelledby="confirm-delete-label" disabled><span class="switch-track" aria-hidden="true"></span><span class="switch-value" aria-hidden="true">On</span></button></div><p class="preferences-status" role="status" aria-live="polite"></p><div class="preference-row component-context-preference"><span id="component-context-label">Capture component context</span><button class="component-context-toggle" role="switch" aria-checked="false" aria-labelledby="component-context-label" aria-describedby="component-context-help" disabled><span class="switch-track" aria-hidden="true"></span><span class="switch-value" aria-hidden="true">Off</span></button></div><p class="preference-help" id="component-context-help">Add React, Vue, Angular or Preact component names to new element comments when framework metadata is available, including deployments that retain Vue or Angular debug tools. Names can reveal application structure; Vue names may match source filename basenames. Source paths and files are not read. Review names before sharing. Turning this off leaves saved hints unchanged.</p><p class="component-context-status" role="status" aria-live="polite"></p></section><section class="agent-settings" aria-labelledby="agent-title"><h2 id="agent-title">Agent Bridge</h2><p class="preference-help" id="agent-help">Run <code>npm run agent:bridge</code> in your project (add <code>-- --provider codex</code> for Codex), then paste the URL and token it prints. Send to Agent copies the prompt, sends it to your running Claude Code or Codex session, and deletes the sent comments. The Chat tab follows that session and can send messages from its composer.</p><label for="agent-url">Bridge URL</label><input id="agent-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:4319" aria-describedby="agent-help" disabled><label for="agent-token">Bridge token</label><input id="agent-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="agent-help" disabled><div class="agent-actions"><button class="primary save-agent" disabled><span data-icon="save"></span>Save Bridge</button></div><p class="agent-status" role="status" aria-live="polite"></p></section><div class="preamble-settings"><label for="preamble">Prompt Preamble</label><p id="preamble-help">Text before the comments. Markdown supported.</p><textarea id="preamble" rows="7" aria-describedby="preamble-help" spellcheck="false" disabled></textarea><div class="preamble-actions"><button class="primary save-preamble" disabled><span data-icon="save"></span>Save Preamble</button><button class="secondary reset-preamble" disabled><span data-icon="restore"></span>Restore Default</button></div><p class="preamble-status" role="status" aria-live="polite"></p></div></section>
+      <a class="support-link" href="https://buymeacoffee.com/htxryan" target="_blank" rel="noopener noreferrer" aria-label="Buy me a coffee (opens in new tab)" hidden>Buy me a coffee</a>
       <div class="connection-shade" aria-hidden="true" hidden></div>
       <div class="connection-prompt" role="status" tabindex="-1" hidden><span data-icon="connect"></span><p class="connection-instruction">Click anmerko in the browser toolbar to connect this page.</p><p>Browser settings and protected pages cannot be annotated.</p></div>
       <dialog class="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description"><form method="dialog"><h2 id="delete-title">Delete All Comments?</h2><p id="delete-description"></p><div class="dialog-actions"><button class="secondary" value="cancel" autofocus><span data-icon="close"></span>Cancel</button><button class="danger-button" value="delete"><span data-icon="trash"></span><span class="button-label">Delete All Comments</span></button></div></form></dialog>
     </aside>
-    <div class="minimized-actions" role="group" aria-label="Quick Comment Actions" hidden><button class="quick-action quick-select" aria-label="Select Element" title="Select Element"><span data-icon="select"></span></button><button class="quick-action quick-capture" aria-label="Take Screenshot" title="Take Screenshot"><span data-icon="camera"></span></button><button class="quick-action quick-global-comment" aria-label="New Global Comment" title="New Global Comment"><span data-icon="comment-add"></span></button><button class="resume" hidden aria-label="Show anmerko comments" title="Reopen Comments"><span data-icon="comment"></span><span class="button-label">Comments</span><span data-icon="maximize"></span></button></div>
     <div class="picker-bar" hidden><strong>⌖ Tap or click an element</strong><button><span data-icon="close"></span>Cancel</button></div>
     <div class="editor-shade" aria-hidden="true" hidden><div class="editor-cutout" hidden></div></div>
     <div class="outline" hidden></div><div class="hover-label" hidden></div><div class="pins"></div>`;
@@ -63,6 +110,8 @@ export function mount(runtime: Runtime): Controller {
   document.documentElement.append(host);
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) => shadow.querySelector<T>(selector)!;
   const abort = new AbortController();
+  const layoutObserver = new ResizeObserver(() => syncLayout());
+  layoutObserver.observe($('.panel'));
   // Outside this shadow root, event.target is the host rather than the input.
   // Page shortcuts (e.g. GitHub's assignee picker) can otherwise steal focus.
   // Bubble after our controls handle the event; preserve native typing,
@@ -89,10 +138,10 @@ export function mount(runtime: Runtime): Controller {
   let targetToken = '';
   let revision = 0;
   let composeOnPage = false;
-  let composingFromMinimized = false;
   let picking = false;
   let settings = false;
   let themeVersion = 0;
+  let themePreference: ThemePreference = 'system';
   let themeSaving = false;
   let preamble = DEFAULT_PROMPT_PREAMBLE;
   let preambleDraft: string | null = null;
@@ -118,6 +167,34 @@ export function mount(runtime: Runtime): Controller {
   let agentLoading = true;
   let agentSaving = false;
   let agentVersion = 0;
+  type ChatTab = 'comments' | 'chat';
+  let activeTab: ChatTab = 'comments';
+  let wide = false;
+  const initialDevice = native ? { device: 'desktop' as DevicePreset, orientation: 'portrait' as DeviceOrientation } : storedDeviceState();
+  let device: DevicePreset = initialDevice.device;
+  let deviceOrientation: DeviceOrientation = initialDevice.orientation;
+  let appliedDevicePreview: { htmlStyle: string | null; bodyStyle: string | null; backgroundColor: string } | null = null;
+  let chatMessages: AgentChatMessage[] = [];
+  let chatCursor = 0;
+  let chatSession: AgentSession | undefined;
+  let chatSessionId = '';
+  let chatGeneration = 0;
+  let chatTimer: number | undefined;
+  let chatLoading = false;
+  let chatSetup = false;
+  let chatError = '';
+  let chatConfigReady = false;
+  let chatSending = false;
+  const chatIds = new Set<string>();
+  const ACTIVITY_LABELS: Record<AgentActivityState, string> = {
+    working: 'In progress', 'needs-input': 'Needs input', finished: 'Finished', idle: 'Idle', unknown: 'Status unavailable',
+  };
+  let rawActivityState: AgentActivityState = 'unknown';
+  let activityState: AgentActivityState = 'unknown';
+  let chatViewedSinceActivity = false;
+  let activityTimer: number | undefined;
+  let activityLoading = false;
+  let activityGeneration = 0;
   let sending = false;
   let deleting = false;
   let connectionWarning = false;
@@ -133,11 +210,10 @@ export function mount(runtime: Runtime): Controller {
   const touchPointers = new Set<number>();
   let suppressMouseUntil = 0;
   const scope = $('select') as HTMLSelectElement;
-  const setCopyMenu = splitMenu($('.footer-buttons'), $<HTMLButtonElement>('.copy-options'), $('#copy-menu'), abort.signal);
 
   function viewState(componentContextUpdate?: ComponentContextUpdate): ViewState {
     return { url, pageTitle: native ? title : document.title, draft, scope: scope.value, picking, settings, preambleDraft,
-      capturing: captureBusy, composeOnPage, viewToken, draftToken, targetToken, revision, componentContextUpdate };
+      capturing: captureBusy, composeOnPage, viewToken, draftToken, targetToken, revision, device, deviceOrientation, componentContextUpdate };
   }
   function beginDraftIdentity() {
     draftToken = createUuid();
@@ -167,15 +243,14 @@ export function mount(runtime: Runtime): Controller {
     const showClear = !!copiedComments && !settings && !draft;
     $('.clear-copied').hidden = !showClear;
     $<HTMLButtonElement>('.clear-copied').disabled = deleting;
-    $('.delete-all').setAttribute('aria-disabled', String(!filtered.length));
-    $('.delete-all').title = filtered.length ? '' : 'No comments to delete.';
-    $<HTMLButtonElement>('.copy-options').disabled = !filtered.length;
-    if ($<HTMLButtonElement>('.copy-options').disabled || connectionWarning) setCopyMenu(false);
-    $<HTMLButtonElement>('.copy').disabled = !filtered.length || !preambleReady || deleting;
+    const hasAgent = !!runtime.agent;
+    const copy = $<HTMLButtonElement>('.copy');
+    copy.hidden = settings || hasAgent;
+    copy.disabled = !filtered.length || !preambleReady || deleting;
     $('.download').hidden = settings || (!copyFailed && !filtered.some(note => note.screenshot));
     $<HTMLButtonElement>('.download').disabled = !preambleReady;
     const send = $<HTMLButtonElement>('.send-agent');
-    send.hidden = settings || !runtime.agent;
+    send.hidden = settings || !hasAgent;
     send.disabled = !filtered.length || !preambleReady || deleting || sending;
     scope.disabled = captureBusy || (native && !url) || sending;
   }
@@ -235,6 +310,7 @@ export function mount(runtime: Runtime): Controller {
     url.disabled = disabled;
     token.disabled = disabled;
     $<HTMLButtonElement>('.save-agent').disabled = disabled;
+    renderChatComposer();
   }
   async function loadAgent() {
     if (!runtime.agent) {
@@ -301,7 +377,7 @@ export function mount(runtime: Runtime): Controller {
       try {
         const { session } = await runtime.agent.probe();
         if (!alive || version !== agentVersion) return;
-        agentStatus(`Connected to ${session.name || 'Claude Code'}${session.cwd ? ` in ${session.cwd}` : ''}.`);
+        agentStatus(`Connected to ${agentDisplayName(session)}${session.cwd ? ` in ${session.cwd}` : ''}.`);
       } catch (error) {
         if (!alive || version !== agentVersion) return;
         agentStatus(`Saved, but ${error instanceof Error ? error.message : 'the bridge is not reachable.'}`, { error: true });
@@ -313,12 +389,376 @@ export function mount(runtime: Runtime): Controller {
       if (alive && version === agentVersion) renderAgent();
     }
   }
-  function applyTheme(value: unknown) {
-    const theme: Theme = value === 'dark' ? 'dark' : 'light';
-    app.dataset.theme = theme;
-    for (const button of shadow.querySelectorAll<HTMLButtonElement>('.theme-option')) {
-      button.setAttribute('aria-pressed', String(button.dataset.theme === theme));
+  function chatPaneVisible() {
+    return !!runtime.agent && !settings && (activeTab === 'chat' || wide);
+  }
+  function chatShouldPoll() {
+    return alive && chatPaneVisible();
+  }
+  function stopChatTimer() {
+    if (chatTimer !== undefined) { clearTimeout(chatTimer); chatTimer = undefined; }
+  }
+  function scheduleChat(delay = 0) {
+    if (!chatShouldPoll() || chatTimer !== undefined || chatLoading) return;
+    chatTimer = window.setTimeout(() => { chatTimer = undefined; void pollChat(); }, delay);
+  }
+  function resetChat() {
+    ++chatGeneration;
+    stopChatTimer();
+    chatLoading = false;
+    chatMessages = [];
+    chatCursor = 0;
+    chatSession = undefined;
+    chatSessionId = '';
+    chatSetup = false;
+    chatError = '';
+    chatConfigReady = false;
+    chatIds.clear();
+    $('.chat-messages').replaceChildren();
+    renderChat();
+    resetActivity();
+    scheduleChat(0);
+  }
+  function formatChatTime(value?: string) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return '';
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  function resizeChatInput() {
+    const input = $<HTMLTextAreaElement>('.chat-input');
+    input.style.height = 'auto';
+    const contentHeight = input.scrollHeight + 2;
+    input.style.height = `${Math.max(40, Math.min(contentHeight, 160))}px`;
+    input.style.overflowY = contentHeight > 160 ? 'auto' : 'hidden';
+  }
+  function renderChatComposer() {
+    if (!runtime.agent) return;
+    const composer = $<HTMLFormElement>('.chat-composer');
+    const input = $<HTMLTextAreaElement>('.chat-input');
+    const send = $<HTMLButtonElement>('.chat-send');
+    const linked = chatConfigReady || (!chatSetup && !!agentToken);
+    composer.hidden = !linked;
+    const disabled = !chatConfigReady || chatSending;
+    input.disabled = disabled;
+    send.disabled = disabled || !input.value.trim();
+  }
+  function agentDisplayName(session?: AgentSession) {
+    if (session?.name) return session.name;
+    if (session?.provider === 'codex') return 'Codex';
+    return session ? 'Claude Code' : 'Agent';
+  }
+  function renderActivity() {
+    const dot = $('.chat-activity');
+    dot.dataset.state = activityState;
+    $('.chat-tab').title = `Chat · ${ACTIVITY_LABELS[activityState]}`;
+  }
+  function refreshActivityDisplay() {
+    const next: AgentActivityState = rawActivityState === 'finished' || rawActivityState === 'idle'
+      ? (chatViewedSinceActivity ? 'idle' : 'finished')
+      : rawActivityState;
+    if (next === activityState) return;
+    activityState = next;
+    renderActivity();
+  }
+  function applySessionActivity(session?: AgentSession) {
+    let next: AgentActivityState = 'unknown';
+    if (session) {
+      if (session.state && Object.hasOwn(ACTIVITY_LABELS, session.state)) next = session.state;
+      else if (session.status === 'busy') next = 'working';
+      else if (session.status === 'waiting') next = 'needs-input';
+      else if (session.status === 'idle') next = 'idle';
     }
+    const previous = rawActivityState;
+    rawActivityState = next;
+    if (next === 'working' && previous !== 'working') chatViewedSinceActivity = false;
+    else if ((next === 'finished' || next === 'idle') && chatPaneVisible()) chatViewedSinceActivity = true;
+    refreshActivityDisplay();
+  }
+  function stopActivityTimer() {
+    if (activityTimer !== undefined) { clearTimeout(activityTimer); activityTimer = undefined; }
+  }
+  function activityShouldPoll() {
+    return alive && !!runtime.agent && !(!native && presentation === 'remote') && !chatPaneVisible();
+  }
+  function scheduleActivity(delay = 0) {
+    if (!activityShouldPoll() || activityTimer !== undefined || activityLoading) return;
+    activityTimer = window.setTimeout(() => { activityTimer = undefined; void pollActivity(); }, delay);
+  }
+  function resetActivity() {
+    ++activityGeneration;
+    stopActivityTimer();
+    activityLoading = false;
+    chatViewedSinceActivity = false;
+    applySessionActivity(undefined);
+    scheduleActivity(0);
+  }
+  async function pollActivity() {
+    if (!activityShouldPoll() || activityLoading || !runtime.agent) return;
+    const generation = activityGeneration;
+    activityLoading = true;
+    try {
+      const result = await runtime.agent.probe();
+      if (!alive || generation !== activityGeneration) return;
+      applySessionActivity(result.session);
+    } catch {
+      if (!alive || generation !== activityGeneration) return;
+      applySessionActivity(undefined);
+    } finally {
+      if (generation === activityGeneration) {
+        activityLoading = false;
+        if (alive) scheduleActivity(2500);
+      }
+    }
+  }
+  function appendChatMessage(message: AgentChatMessage) {
+    const list = $('.chat-messages');
+    const item = document.createElement('article');
+    item.className = `chat-message chat-${message.role}${message.kind === 'tool' ? ' chat-tool' : ''}`;
+    item.dataset.messageId = message.id;
+    if (message.kind === 'tool') {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      const name = document.createElement('span');
+      name.className = 'chat-tool-name';
+      name.textContent = message.toolName || 'Tool';
+      summary.append(name);
+      const command = createToolCommand(message.toolName || 'Tool', message.input || '');
+      const diff = command ? null : createToolDiff(message.toolName || 'Tool', message.input || '');
+      if (command) {
+        item.classList.add('chat-command-card');
+        const text = document.createElement('span');
+        text.className = 'chat-tool-summary';
+        text.textContent = message.summary || command.summary;
+        summary.append(text);
+        details.append(summary, command.body);
+      } else if (diff) {
+        item.classList.add('chat-diff');
+        const text = document.createElement('span');
+        text.className = 'chat-tool-summary';
+        text.textContent = diff.summary;
+        const stats = document.createElement('span');
+        stats.className = 'chat-diff-stats';
+        if (diff.added) {
+          const added = document.createElement('span');
+          added.className = 'chat-diff-stat-added';
+          added.textContent = `+${diff.added}`;
+          stats.append(added);
+        }
+        if (diff.removed) {
+          const removed = document.createElement('span');
+          removed.className = 'chat-diff-stat-removed';
+          removed.textContent = `-${diff.removed}`;
+          stats.append(removed);
+        }
+        summary.append(text);
+        if (stats.childElementCount) summary.append(stats);
+        details.append(summary, diff.body);
+      } else {
+        if (message.summary) {
+          const text = document.createElement('span');
+          text.className = 'chat-tool-summary';
+          text.textContent = message.summary;
+          summary.append(text);
+        }
+        details.append(summary);
+        if (message.input) {
+          const input = document.createElement('pre');
+          input.className = 'chat-tool-input';
+          input.textContent = message.input;
+          details.append(input);
+        }
+      }
+      item.append(details);
+      list.append(item);
+      return;
+    }
+    const meta = document.createElement('div');
+    meta.className = 'chat-meta';
+    const author = document.createElement('span');
+    author.className = 'chat-author';
+    author.textContent = message.role === 'user' ? 'You' : agentDisplayName(chatSession);
+    meta.append(author);
+    const time = formatChatTime(message.timestamp);
+    if (time) {
+      const stamp = document.createElement('time');
+      stamp.className = 'chat-time';
+      stamp.dateTime = message.timestamp!;
+      stamp.textContent = time;
+      meta.append(stamp);
+    }
+    const body = document.createElement('div');
+    body.className = 'chat-text';
+    body.replaceChildren(renderChatMarkdown(message.text || ''));
+    item.append(meta, body);
+    list.append(item);
+  }
+  function renderChatEmpty() {
+    const empty = $('.chat-empty');
+    if (!runtime.agent) { empty.hidden = true; return; }
+    const text = $('.chat-empty-text');
+    const setupButton = $<HTMLButtonElement>('.open-agent-settings');
+    const noMessages = chatMessages.length === 0;
+    let message = '';
+    let showSettings = false;
+    if (chatSetup) {
+      message = 'Set up the Agent Bridge in Settings to view your agent chat here.';
+      showSettings = true;
+    } else if (chatError && noMessages) {
+      message = chatError;
+      showSettings = true;
+    } else if (noMessages && chatSession) {
+      message = 'No chat messages yet.';
+    } else if (noMessages) {
+      message = 'Connecting to the agent bridge…';
+    }
+    empty.hidden = !message;
+    text.textContent = message;
+    setupButton.hidden = !showSettings;
+  }
+  function renderChat() {
+    if (!runtime.agent) return;
+    const session = $('.chat-session');
+    if (chatSession) {
+      session.textContent = `${agentDisplayName(chatSession)}${chatSession.cwd ? ` · ${chatSession.cwd}` : ''}`;
+      session.title = session.textContent;
+    } else {
+      session.textContent = 'Agent';
+      session.removeAttribute('title');
+    }
+    const status = $('.chat-status');
+    const showStatusError = !!chatError && chatMessages.length > 0;
+    status.textContent = showStatusError ? chatError : '';
+    status.classList.toggle('error', showStatusError);
+    renderChatEmpty();
+    renderChatComposer();
+  }
+  function appendChatMessages(messages: AgentChatMessage[]) {
+    if (!messages.length) return;
+    const list = $('.chat-messages');
+    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+    for (const message of messages) {
+      if (chatIds.has(message.id)) continue;
+      chatIds.add(message.id);
+      chatMessages.push(message);
+      appendChatMessage(message);
+    }
+    if (nearBottom) list.scrollTop = list.scrollHeight;
+  }
+  async function pollChat() {
+    if (!chatShouldPoll() || chatLoading || !runtime.agent) return;
+    const generation = chatGeneration;
+    chatLoading = true;
+    let nextDelay: number | undefined = 1200;
+    try {
+      const config = await runtime.agent.read();
+      if (!alive || generation !== chatGeneration) return;
+      if (!config.token) {
+        chatConfigReady = false;
+        chatSetup = true;
+        chatError = '';
+        chatSession = undefined;
+        nextDelay = undefined;
+        return;
+      }
+      chatConfigReady = true;
+      const result = await runtime.agent.transcript(chatCursor, chatSessionId);
+      if (!alive || generation !== chatGeneration) return;
+      chatSetup = false;
+      chatError = '';
+      if (result.reset || (chatSessionId && result.session.sessionId && result.session.sessionId !== chatSessionId)) {
+        chatMessages = [];
+        chatIds.clear();
+        $('.chat-messages').replaceChildren();
+      }
+      chatSession = result.session;
+      chatSessionId = result.session.sessionId || '';
+      chatCursor = result.cursor;
+      applySessionActivity(result.session);
+      appendChatMessages(result.messages);
+    } catch (error) {
+      if (!alive || generation !== chatGeneration) return;
+      chatError = error instanceof Error ? error.message : 'Could not load the chat.';
+      chatSetup = false;
+      applySessionActivity(undefined);
+      nextDelay = 3000;
+    } finally {
+      if (generation === chatGeneration) {
+        chatLoading = false;
+        renderChat();
+        if (nextDelay !== undefined && alive) scheduleChat(nextDelay);
+      }
+    }
+  }
+  async function sendChatMessage() {
+    if (!runtime.agent || chatSending) return;
+    const input = $<HTMLTextAreaElement>('.chat-input');
+    const prompt = input.value.trim();
+    if (!prompt) return;
+    const config = await runtime.agent.read().catch(() => null);
+    if (!config?.token) {
+      chatConfigReady = false;
+      chatSetup = true;
+      chatError = '';
+      renderChat();
+      openAgentSettings();
+      return;
+    }
+    const hadFocus = shadow.activeElement === input;
+    chatSending = true;
+    chatError = '';
+    renderChat();
+    try {
+      await runtime.agent.send(prompt);
+      if (!alive) return;
+      input.value = '';
+      resizeChatInput();
+      stopChatTimer();
+      scheduleChat(0);
+    } catch (error) {
+      if (!alive) return;
+      chatError = error instanceof Error ? error.message : 'Could not send the message.';
+    } finally {
+      chatSending = false;
+      if (alive) {
+        renderChat();
+        resizeChatInput();
+        if (hadFocus) input.focus({ preventScroll: true });
+      }
+    }
+  }
+  function setActiveTab(tab: ChatTab) {
+    if (tab === 'chat' && !runtime.agent) return;
+    const wasSettings = settings;
+    if (tab === activeTab && !wasSettings) return;
+    if (wasSettings) settings = false;
+    activeTab = tab;
+    renderView();
+    if (wasSettings) syncState();
+    const button = tab === 'chat' ? $('.chat-tab') : $('.comments-tab');
+    button.focus({ preventScroll: true });
+  }
+  function openAgentSettings() {
+    setSettings(true);
+    requestAnimationFrame(() => {
+      if (!alive) return;
+      const target = $<HTMLInputElement>('#agent-url');
+      (target.disabled ? $('.settings-back') : target).focus({ preventScroll: true });
+    });
+  }
+  function focusSettingsTrigger() {
+    if (activeTab === 'chat') $('.chat-tab').focus({ preventScroll: true });
+    else $('.settings-button').focus({ preventScroll: true });
+  }
+  function applyTheme(value: unknown) {
+    const preference = normalizeThemePreference(value);
+    themePreference = preference;
+    app.dataset.theme = resolveTheme(preference);
+    app.dataset.themePreference = preference;
+    for (const button of shadow.querySelectorAll<HTMLButtonElement>('.theme-option')) {
+      button.setAttribute('aria-pressed', String(button.dataset.theme === preference));
+    }
+    if (appliedDevicePreview) applyDevicePreview();
   }
   async function loadTheme() {
     const version = themeVersion;
@@ -327,7 +767,7 @@ export function mount(runtime: Runtime): Controller {
       if (alive && version === themeVersion) applyTheme(stored);
     } catch { if (alive && version === themeVersion) settingsStatus('Could not load your theme preference. Choose a theme to try again.', { error: true }); }
   }
-  async function saveTheme(theme: Theme) {
+  async function saveTheme(theme: ThemePreference) {
     if (themeSaving) return;
     themeSaving = true;
     const version = ++themeVersion;
@@ -435,20 +875,159 @@ export function mount(runtime: Runtime): Controller {
     }
   });
   function renderView() {
+    const chatAvailable = !!runtime.agent;
+    if (activeTab === 'chat' && !chatAvailable) activeTab = 'comments';
+    const split = wide && chatAvailable && !settings;
+    const showingChat = activeTab === 'chat' && chatAvailable;
+    app.dataset.layout = !wide ? 'narrow' : split ? 'split' : 'wide';
+    $('.chat-tab').hidden = !chatAvailable;
+    $('.comments-tab').setAttribute('aria-selected', String(activeTab === 'comments'));
+    $('.chat-tab').setAttribute('aria-selected', String(showingChat));
+    $('.comments-tab').tabIndex = activeTab === 'comments' ? 0 : -1;
+    $('.chat-tab').tabIndex = showingChat ? 0 : -1;
+    $('.views').hidden = settings;
+    $('.comments-view').hidden = settings || !(activeTab === 'comments' || split);
+    $('.chat').hidden = settings || !(showingChat || split);
     $('.settings').hidden = !settings;
-    $('.connection-prompt').hidden = !connectionWarning || settings;
-    $('.connection-shade').hidden = !connectionWarning || settings;
+    const showConnection = connectionWarning && (activeTab === 'comments' || split) && !settings;
+    $('.connection-prompt').hidden = !showConnection;
+    $('.connection-shade').hidden = !showConnection;
     $('.settings-button').setAttribute('aria-expanded', String(settings));
-    $('.intro').hidden = settings;
     $('.scope-row').hidden = settings;
     $('.content').hidden = settings;
     $('.footer-buttons').hidden = settings;
     $('.support-link').hidden = !settings;
     renderPrompt();
+    if (chatPaneVisible()) {
+      if ((rawActivityState === 'finished' || rawActivityState === 'idle') && !chatViewedSinceActivity) {
+        chatViewedSinceActivity = true;
+        refreshActivityDisplay();
+      }
+      scheduleChat(0);
+      requestAnimationFrame(() => { if (alive) resizeChatInput(); });
+    } else stopChatTimer();
+    if (activityShouldPoll()) scheduleActivity(0); else stopActivityTimer();
     scheduleDraw();
   }
+  function deviceDimensions(): [number, number] | null {
+    return device === 'desktop' ? null : DEVICE_SIZES[device][deviceOrientation];
+  }
+  function saveDeviceState() {
+    if (native) return;
+    try { sessionStorage.setItem(DEVICE_PREVIEW_KEY, JSON.stringify({ device, orientation: deviceOrientation })); } catch {}
+  }
+  function renderDevice() {
+    const menu = $('#device-menu');
+    if (!menu) return;
+    $('.device-button').setAttribute('aria-expanded', String(!menu.hidden));
+    for (const option of shadow.querySelectorAll<HTMLButtonElement>('.device-option')) {
+      const preset = option.dataset.device as DevicePreset;
+      option.setAttribute('aria-checked', String(preset === device));
+      const dims = preset === 'desktop' ? null : DEVICE_SIZES[preset][deviceOrientation];
+      option.querySelector('.device-option-size')!.textContent = dims ? `${dims[0]} × ${dims[1]}` : 'Full size';
+    }
+    const orientation = $<HTMLButtonElement>('.device-orientation');
+    orientation.disabled = device === 'desktop';
+    orientation.setAttribute('aria-checked', String(device !== 'desktop' && deviceOrientation === 'landscape'));
+    orientation.querySelector('.device-orientation-value')!.textContent = deviceOrientation === 'landscape' ? 'Landscape' : 'Portrait';
+    app.dataset.device = device;
+    saveDeviceState();
+    applyDevicePreview();
+  }
+  function setDeviceMenu(open: boolean, restoreFocus = false) {
+    const menu = $('#device-menu');
+    if (!menu) return;
+    if (open) {
+      menu.hidden = false;
+      $('.device-button').setAttribute('aria-expanded', 'true');
+      menu.querySelector<HTMLButtonElement>('.device-option[aria-checked="true"]')?.focus({ preventScroll: true });
+    } else {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      $('.device-button').setAttribute('aria-expanded', 'false');
+      if (restoreFocus) $('.device-button').focus({ preventScroll: true });
+    }
+  }
+  function setDevice(value: DevicePreset) {
+    device = value;
+    renderDevice();
+    setDeviceMenu(false, true);
+    syncState();
+  }
+  function toggleDeviceOrientation() {
+    if (device === 'desktop') return;
+    deviceOrientation = deviceOrientation === 'portrait' ? 'landscape' : 'portrait';
+    renderDevice();
+    syncState();
+  }
+  function setImportantStyles(element: HTMLElement, styles: Record<string, string>) {
+    for (const [property, value] of Object.entries(styles)) element.style.setProperty(property, value, 'important');
+  }
+  function restoreStyleAttribute(element: HTMLElement, value: string | null) {
+    if (value === null) element.removeAttribute('style');
+    else element.setAttribute('style', value);
+  }
+  function restoreDevicePreview() {
+    if (!appliedDevicePreview) return;
+    const html = document.documentElement;
+    const body = document.body;
+    if (body) restoreStyleAttribute(body, appliedDevicePreview.bodyStyle);
+    restoreStyleAttribute(html, appliedDevicePreview.htmlStyle);
+    appliedDevicePreview = null;
+  }
+  function applyDevicePreview() {
+    if (native) return;
+    const dims = deviceDimensions();
+    if (!dims || !document.body) { restoreDevicePreview(); return; }
+    const html = document.documentElement;
+    const body = document.body;
+    if (!appliedDevicePreview) {
+      const bodyBackground = getComputedStyle(body).backgroundColor;
+      const htmlBackground = getComputedStyle(html).backgroundColor;
+      const transparent = (value: string) => !value || value === 'transparent' || value === 'rgba(0, 0, 0, 0)';
+      const backgroundColor = transparent(bodyBackground) ? (transparent(htmlBackground) ? '#ffffff' : htmlBackground) : bodyBackground;
+      appliedDevicePreview = { htmlStyle: html.getAttribute('style'), bodyStyle: body.getAttribute('style'), backgroundColor };
+    }
+    let areaWidth = innerWidth;
+    const areaHeight = innerHeight;
+    const panel = $('.panel');
+    if (!panel.hidden) {
+      const rect = panel.getBoundingClientRect();
+      if (rect.width && innerWidth - rect.width - 36 > 180) areaWidth = innerWidth - rect.width - 36;
+    }
+    const [deviceWidth, deviceHeight] = dims;
+    const scale = Math.min(1, Math.max(.1, (areaWidth - 24) / deviceWidth), Math.max(.1, (areaHeight - 24) / deviceHeight));
+    setImportantStyles(html, {
+      overflow: 'hidden',
+      'background-color': app.dataset.theme === 'dark' ? '#1E1E1E' : '#E4E4E4',
+    });
+    setImportantStyles(body, {
+      'box-sizing': 'border-box',
+      width: `${deviceWidth}px`,
+      height: `${deviceHeight}px`,
+      'min-width': '0',
+      'min-height': '0',
+      'max-width': 'none',
+      'max-height': 'none',
+      margin: '0',
+      position: 'absolute',
+      top: `${areaHeight / 2}px`,
+      left: `${areaWidth / 2}px`,
+      right: 'auto',
+      bottom: 'auto',
+      transform: `translate(-50%, -50%) scale(${scale})`,
+      'transform-origin': 'center center',
+      overflow: 'auto',
+      'overscroll-behavior': 'contain',
+      'background-color': appliedDevicePreview.backgroundColor,
+      'border-radius': '12px',
+      'box-shadow': '0 20px 80px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .16)',
+    });
+  }
+
   function setSettings(value: boolean) {
     if (value && composeOnPage) { composeOnPage = false; renderEditor(); }
+    if (value) setDeviceMenu(false);
     settings = value;
     if (value && picking) setPicking(false);
     renderView();
@@ -501,6 +1080,9 @@ export function mount(runtime: Runtime): Controller {
     composeOnPage = !!draft && !!state.composeOnPage && (native || presentation === 'remote');
     captureBusy = !!state.capturing;
     preambleDraft = typeof state.preambleDraft === 'string' ? state.preambleDraft : null;
+    if (state.device === 'desktop' || state.device === 'tablet' || state.device === 'mobile') device = state.device;
+    if (state.deviceOrientation === 'portrait' || state.deviceOrientation === 'landscape') deviceOrientation = state.deviceOrientation;
+    renderDevice();
     renderPreamble();
     scope.value = state.scope;
     setPicking(state.picking);
@@ -515,7 +1097,6 @@ export function mount(runtime: Runtime): Controller {
     const changed = connectionWarning !== value;
     const restoreFocus = shadow.activeElement === prompt;
     connectionWarning = value;
-    if (value) { setCopyMenu(false); }
     prompt.hidden = !value || settings;
     $('.connection-shade').hidden = prompt.hidden;
     if (value && changed && !settings) prompt.focus({ preventScroll: true });
@@ -548,20 +1129,25 @@ export function mount(runtime: Runtime): Controller {
     $('.dock').title = native ? 'Float panel over the page' : integration?.dockViaToolbar ? 'Dock using anmerko’s toolbar icon' : 'Dock sidebar beside the page';
   }
 
+  function syncLayout() {
+    if (!alive) return;
+    const compact = mobile || matchMedia('(pointer: coarse)').matches;
+    const next = !compact && $('.panel').clientWidth >= WIDE_LAYOUT_MIN_WIDTH;
+    if (next === wide) return;
+    wide = next;
+    renderView();
+  }
+
   function updateViewport() {
     const viewport = window.visualViewport;
     app.style.setProperty('--viewport-height', `${viewport?.height ?? innerHeight}px`);
     app.style.setProperty('--viewport-bottom', `${Math.max(0, innerHeight - ((viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight)))}px`);
+    resizeChatInput();
+    applyDevicePreview();
     scheduleDraw();
   }
   function setMinimized(value: boolean) {
-    setCopyMenu(false);
     $('.panel').hidden = !native && ((presentation === 'remote' && !composeOnPage) || value || picking);
-    $('.resume').hidden = native || presentation === 'remote' || !value || picking;
-    $('.minimized-actions').hidden = $('.resume').hidden;
-    $<HTMLButtonElement>('.quick-select').disabled = !!draft || captureBusy;
-    $<HTMLButtonElement>('.quick-capture').disabled = !runtime.capture || !!draft || captureBusy;
-    $<HTMLButtonElement>('.quick-global-comment').disabled = !!draft || captureBusy;
     if (value && shadow.activeElement instanceof HTMLElement) shadow.activeElement.blur();
     updateViewport();
   }
@@ -587,7 +1173,7 @@ export function mount(runtime: Runtime): Controller {
       }
       if (!alive) return;
       if (native) await changeLayout('minimized');
-      else { returnToDock = false; setMinimized(true); $('.resume').focus({ preventScroll: true }); }
+      else setMinimized(true);
     } finally {
       animation?.cancel();
       minimizeAnimation = undefined;
@@ -656,7 +1242,7 @@ export function mount(runtime: Runtime): Controller {
   }
   function drawEditorShade() {
     const shade = $('.editor-shade');
-    shade.hidden = native || !draft || !samePage(draft.pageUrl, pageUrl()) || picking || settings
+    shade.hidden = native || !draft || !samePage(draft.pageUrl, pageUrl()) || picking || settings || (activeTab !== 'comments' && !wide)
       || (presentation !== 'remote' && $('.panel').hidden);
     if (shade.hidden || !draft) return;
     const rect = noteRect(draft);
@@ -751,7 +1337,6 @@ export function mount(runtime: Runtime): Controller {
     if (locatedId && !notes.some(note => note.id === locatedId)) locatedId = null;
     const filtered = visibleNotes();
     $('.count').textContent = `${filtered.length} comment${filtered.length === 1 ? '' : 's'}`;
-    $('.resume .button-label').textContent = `${filtered.length} Comment${filtered.length === 1 ? '' : 's'}`;
     renderPrompt();
     const list = $('.notes');
     noteViews.forEach(dispose => dispose());
@@ -836,16 +1421,10 @@ export function mount(runtime: Runtime): Controller {
     slot.replaceChildren();
     $<HTMLButtonElement>('.select').disabled = !!draft || captureBusy || (native && !url);
     $<HTMLButtonElement>('.capture').disabled = !runtime.capture || !!draft || captureBusy || (native && !url);
-    $<HTMLButtonElement>('.global-comment').disabled = !!draft || captureBusy || !url;
     for (const selector of ['.dock', '.minimize', '.settings-button', '.close']) $<HTMLButtonElement>(selector).disabled = captureBusy;
     scope.disabled = captureBusy || (native && !url);
     if (!draft) {
       renderNotes(); syncState();
-      if (composingFromMinimized && !captureBusy && !picking) {
-        composingFromMinimized = false;
-        setMinimized(true);
-        $('.resume').focus({ preventScroll: true });
-      }
       return;
     }
     if (native && composeOnPage) {
@@ -973,28 +1552,16 @@ export function mount(runtime: Runtime): Controller {
         const time = new Date().toISOString();
         draft = { id: createUuid(), ...source, comment: '', screenshot, createdAt: time, updatedAt: time };
         beginDraftIdentity();
-        composeOnPage = presentation === 'remote' || composingFromMinimized;
+        composeOnPage = presentation === 'remote';
       }
     } catch (error) {
-      if (composingFromMinimized) { composingFromMinimized = false; setMinimized(false); }
       const message = `${error instanceof Error ? error.message : 'Could not capture this page.'} Open anmerko from the toolbar and try again.`;
       status(message, true);
       if (presentation === 'remote') integration?.captureError(message);
     } finally {
       captureBusy = false; captureAbort = null;
-      if (alive) { renderEditor(); if (!draft && $('.minimized-actions').hidden) $('.select').focus(); }
+      if (alive) { renderEditor(); if (!draft) $('.select').focus(); }
     }
-  }
-  function startGlobalComment() {
-    if (!alive || draft || captureBusy || !url || connectionWarning) return;
-    const time = new Date().toISOString();
-    draft = { id: createUuid(), kind: 'page', pageUrl: native ? url : pageUrl(), pageTitle: native ? title : document.title,
-      comment: '', createdAt: time, updatedAt: time };
-    beginDraftIdentity();
-    // Open synchronously in the document that owns the menu and keyboard focus.
-    composeOnPage = composingFromMinimized;
-    setPicking(false); setSettings(false); status();
-    renderEditor();
   }
   function eventElement(event: Event): Element | undefined {
     return event.composedPath().find(node => node instanceof Element) as Element | undefined;
@@ -1007,9 +1574,8 @@ export function mount(runtime: Runtime): Controller {
       comment: '', element: captureElement(element), createdAt: time, updatedAt: time };
     beginDraftIdentity();
     // When the sidebar is open, keep the editor there instead of opening a
-    // second editor over the page. Minimized quick actions still compose on
-    // the page because there is no visible sidebar editor to focus.
-    composeOnPage = composingFromMinimized;
+    // second editor over the page.
+    composeOnPage = false;
     setPicking(false);
     highlighted = element;
     drawHighlight();
@@ -1106,42 +1672,68 @@ export function mount(runtime: Runtime): Controller {
   window.visualViewport?.addEventListener('scroll', updateViewport, { signal: abort.signal });
   $('.select').addEventListener('click', () => { if (!draft) { status(); setPicking(!picking); if (!native) $('.picker-bar button').focus(); } });
   $('.capture').addEventListener('click', event => { if (event.isTrusted) { void startCapture(); } });
-  $('.global-comment').addEventListener('click', startGlobalComment);
   function cancelSelection() {
     setPicking(false);
-    if (composingFromMinimized && !draft) {
-      composingFromMinimized = false;
-      setMinimized(true);
-      $('.quick-select').focus({ preventScroll: true });
-    } else $('.select').focus();
+    $('.select').focus();
   }
   $('.picker-bar button').addEventListener('click', cancelSelection);
-  $('.quick-select').addEventListener('click', () => {
-    if (draft || captureBusy) return;
-    composingFromMinimized = true;
-    setSettings(false); status(); setPicking(true);
-    $('.picker-bar button').focus();
-  });
-  $('.quick-capture').addEventListener('click', event => {
-    if (!event.isTrusted || draft || captureBusy || !runtime.capture) return;
-    composingFromMinimized = true;
-    void startCapture();
-  });
-  $('.quick-global-comment').addEventListener('click', () => {
-    if (draft || captureBusy) return;
-    composingFromMinimized = true;
-    startGlobalComment();
-  });
   $('.minimize').addEventListener('click', () => { void minimize(); });
-  $('.resume').addEventListener('click', () => { if (returnToDock && !mobile) void changeLayout('dock'); else setMinimized(false); });
   $('.dock').addEventListener('click', () => { if (!mobile) void changeLayout(native ? 'overlay' : 'dock'); });
+  $('.comments-tab').addEventListener('click', () => setActiveTab('comments'));
+  $('.chat-tab').addEventListener('click', () => setActiveTab('chat'));
+  $('.tabs').addEventListener('keydown', event => {
+    const target = event.target as HTMLElement | null;
+    if (!target?.classList.contains('tab')) return;
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return;
+    if (!runtime.agent) return;
+    event.preventDefault();
+    const next: ChatTab = event.key === 'ArrowLeft' || event.key === 'Home' ? 'comments' : 'chat';
+    setActiveTab(next);
+  });
+  $('.device-button').addEventListener('click', () => setDeviceMenu(!!$('#device-menu').hidden));
+  for (const option of shadow.querySelectorAll<HTMLButtonElement>('.device-option')) {
+    option.addEventListener('click', () => setDevice(option.dataset.device as DevicePreset));
+  }
+  $('.device-orientation').addEventListener('click', toggleDeviceOrientation);
+  $('#device-menu').addEventListener('keydown', event => {
+    const target = event.target as HTMLElement;
+    const items = [...$('#device-menu').querySelectorAll<HTMLButtonElement>('[role^="menuitem"]')].filter(item => !item.disabled);
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setDeviceMenu(false, true); return; }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault(); event.stopPropagation();
+    const current = items.indexOf(target as HTMLButtonElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : (current + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+    items[next]?.focus({ preventScroll: true });
+  });
+  const dismissDeviceMenu = (event: Event) => {
+    const menu = $('#device-menu');
+    if (menu.hidden) return;
+    const path = event.composedPath();
+    if (!path.includes(menu) && !path.includes($('.device-button'))) setDeviceMenu(false);
+  };
+  document.addEventListener('pointerdown', dismissDeviceMenu, { capture: true, signal: abort.signal });
+  document.addEventListener('focusin', dismissDeviceMenu, { capture: true, signal: abort.signal });
+  $('.open-agent-settings').addEventListener('click', openAgentSettings);
+  const chatInput = $<HTMLTextAreaElement>('.chat-input');
+  chatInput.addEventListener('input', () => { resizeChatInput(); renderChatComposer(); });
+  chatInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      void sendChatMessage();
+    }
+  });
+  $('.chat-composer').addEventListener('submit', event => {
+    event.preventDefault();
+    void sendChatMessage();
+  });
   $('.settings-button').addEventListener('click', () => {
     setSettings(!settings);
-    (settings ? $('.settings-back') : $('.settings-button')).focus();
+    (settings ? $('.settings-back') : $('.settings-button')).focus({ preventScroll: true });
   });
-  $('.settings-back').addEventListener('click', () => { setSettings(false); $('.settings-button').focus(); });
+  $('.settings-back').addEventListener('click', () => { setSettings(false); focusSettingsTrigger(); });
   for (const button of shadow.querySelectorAll<HTMLButtonElement>('.theme-option')) {
-    button.addEventListener('click', () => void saveTheme(button.dataset.theme as Theme));
+    button.addEventListener('click', () => void saveTheme(button.dataset.theme as ThemePreference));
   }
   $('#preamble').addEventListener('input', () => {
     const value = $<HTMLTextAreaElement>('#preamble').value;
@@ -1154,8 +1746,7 @@ export function mount(runtime: Runtime): Controller {
   $('.reset-preamble').addEventListener('click', () => void savePreamble(true));
   $('.save-agent').addEventListener('click', () => void saveAgent());
   scope.addEventListener('change', () => { if (sending) return; status(); renderNotes(); syncState(); });
-  $('.copy').addEventListener('click', async () => {
-    setCopyMenu(false);
+  async function copyToClipboard() {
     const copied = visibleNotes();
     if (!copied.length || !preambleReady || deleting) return;
     const prompt = buildPrompt(copied, preamble);
@@ -1173,9 +1764,9 @@ export function mount(runtime: Runtime): Controller {
       renderPrompt();
       status('Could not copy. Use Download Markdown + Images to export your comments.', true);
     }
-  });
+  }
+  $('.copy').addEventListener('click', copyToClipboard);
   $('.send-agent').addEventListener('click', async () => {
-    setCopyMenu(false);
     const target = visibleNotes();
     if (!target.length || !preambleReady || deleting || sending || !runtime.agent) return;
     if (!agentToken) {
@@ -1207,7 +1798,7 @@ export function mount(runtime: Runtime): Controller {
       if (!alive) return;
       copiedComments = target;
       await deleteComments(target,
-        `Sent to ${session.name || 'Claude Code'}.${target.some(note => note.screenshot) ? ' Screenshot images were not sent.' : ''} Comments deleted.`,
+        `Sent to ${agentDisplayName(session)}.${target.some(note => note.screenshot) ? ' Screenshot images were not sent.' : ''} Comments deleted.`,
         'Prompt sent, but comments changed. Review them and try again.');
     } catch (error) {
       if (!alive) return;
@@ -1218,12 +1809,11 @@ export function mount(runtime: Runtime): Controller {
     }
   });
   const deleteDialog = $<HTMLDialogElement>('.delete-dialog');
-  function confirmDelete(event: Event) {
+  function confirmDelete() {
     renderPrompt();
     const current = visibleNotes();
     if (!current.length || deleting) return;
     if (saving) { status('Finishing your save…'); return; }
-    setCopyMenu(false, event.currentTarget === $('.delete-all'));
     showDeleteConfirmation({ kind: 'all', notes: current });
   }
   function showDeleteConfirmation(request: PendingDeletion) {
@@ -1238,7 +1828,6 @@ export function mount(runtime: Runtime): Controller {
     deleteDialog.returnValue = '';
     deleteDialog.showModal();
   }
-  $('.delete-all').addEventListener('click', confirmDelete);
   $('.clear-copied').addEventListener('click', confirmDelete);
   deleteDialog.addEventListener('close', () => {
     const request = pendingDeletion;
@@ -1303,7 +1892,10 @@ export function mount(runtime: Runtime): Controller {
     if (changes[CONFIRM_DELETE_KEY]) { ++deletionPreferenceVersion; applyDeletionPreference(changes[CONFIRM_DELETE_KEY].newValue); }
     if (changes[THEME_KEY]) { ++themeVersion; applyTheme(changes[THEME_KEY].newValue); }
     if (changes[PREAMBLE_KEY]) { ++preambleVersion; applyPreamble(changes[PREAMBLE_KEY].newValue); }
-    if (!agentSaving && (changes[AGENT_BRIDGE_URL_KEY] || changes[AGENT_BRIDGE_TOKEN_KEY])) { ++agentVersion; void loadAgent(); }
+    if (changes[AGENT_BRIDGE_URL_KEY] || changes[AGENT_BRIDGE_TOKEN_KEY]) {
+      if (!agentSaving) { ++agentVersion; void loadAgent(); }
+      resetChat();
+    }
     if (Object.keys(changes).some(key => key.startsWith(STORAGE_PREFIX))) void refresh();
   });
   // Handles SPA route changes without injecting into the page's JavaScript world.
@@ -1341,7 +1933,13 @@ export function mount(runtime: Runtime): Controller {
     componentCapture.cancel();
     minimizeAnimation?.cancel();
     captureAbort?.abort();
+    stopChatTimer();
+    ++chatGeneration;
+    stopActivityTimer();
+    ++activityGeneration;
     abort.abort();
+    layoutObserver.disconnect();
+    restoreDevicePreview();
     unsubscribe();
     clearInterval(navigation);
     cancelAnimationFrame(frame);
@@ -1355,10 +1953,13 @@ export function mount(runtime: Runtime): Controller {
     minimizeAnimation?.cancel();
     setPicking(false);
     setMinimized(false);
-    (settings ? $('#preamble') : draft ? $('#comment') ?? $('.edit-in-sidebar') : $('.select')).focus();
+    (settings ? $('#preamble') : draft ? $('#comment') ?? $('.edit-in-sidebar') : activeTab === 'chat' ? $('.chat-tab') : $('.select')).focus();
   }
   function present(mode: PresentationMode, dock: boolean, state?: ViewState, notifySidebar = true) {
     if (!alive) return;
+    // Toolbar activation can arrive while the minimize animation is still
+    // running; cancel it so the panel is not hidden afterwards.
+    if (mode !== 'minimized' && mode !== 'closed') minimizeAnimation?.cancel();
     if (mode !== presentation) {
       componentCapture.cancel();
       if (!state && draft?.element) changeDraft(true);
@@ -1366,7 +1967,6 @@ export function mount(runtime: Runtime): Controller {
     if (mode !== 'remote') captureAbort?.abort();
     canDock = dock && !mobile;
     presentation = mobile && mode === 'remote' ? 'overlay' : mode;
-    returnToDock = presentation === 'minimized';
     if (state) applyState(state);
     else if (presentation !== 'remote' && composeOnPage) { composeOnPage = false; renderEditor(); }
     if (presentation === 'closed') close();
@@ -1383,7 +1983,7 @@ export function mount(runtime: Runtime): Controller {
       componentCapture.cancel();
       if (draft?.element) changeDraft(true);
       captureAbort?.abort();
-      presentation = 'minimized'; returnToDock = true; composeOnPage = false; renderEditor(); setPicking(false); setMinimized(true);
+      presentation = 'minimized'; composeOnPage = false; renderEditor(); setPicking(false); setMinimized(true);
     },
     locate: locateNote,
     hierarchy: liveHierarchy,
@@ -1409,7 +2009,6 @@ export function mount(runtime: Runtime): Controller {
       // The native panel has no page identity until its startup snapshot arrives.
       $<HTMLButtonElement>('.select').disabled = true;
       $<HTMLButtonElement>('.capture').disabled = true;
-      $<HTMLButtonElement>('.global-comment').disabled = true;
       scope.disabled = true;
       setConnectionWarning(true);
     }
@@ -1417,7 +2016,8 @@ export function mount(runtime: Runtime): Controller {
   } catch (error) { dispose(); throw error; }
   updateDockButton();
   updateViewport();
-  applyTheme('light');
+  applyTheme('system');
+  onSystemThemeChange(() => { if (alive && themePreference === 'system') applyTheme('system'); }, abort.signal);
   void loadTheme();
   void loadDeletionPreference();
   void loadComponentPreference();
@@ -1425,6 +2025,12 @@ export function mount(runtime: Runtime): Controller {
   void loadPreamble();
   renderAgent();
   void loadAgent();
+  renderDevice();
+  syncLayout();
+  renderView();
+  renderChat();
+  renderActivity();
+  scheduleActivity(0);
   void refresh();
   return controller;
 }

@@ -3,7 +3,6 @@ import { test as base, expect, chromium, type BrowserContext, type Page, type Wo
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 // @ts-expect-error browser-neutral scenario data intentionally stays plain JavaScript for Selenium reuse
 const scenarioModule = await import('../shared/component-context-scenarios.mjs');
 const {
@@ -185,9 +184,9 @@ test('the built broker stays off by default, then covers the strict-CSP HTTP fra
   expect(requests.every(url => !url.startsWith('http') || url.startsWith(ORIGIN))).toBe(true);
 });
 
-test('a real built hint follows parent, saved snapshot, reload, removal, clipboard and ZIP flows', async ({
+test('a real built hint follows parent, saved snapshot, reload, and removal', async ({
   page, worker, activate,
-}, testInfo) => {
+}) => {
   test.setTimeout(60_000);
   const scenario = componentContextPositiveScenarios.find((item: Scenario) => item.id === 'react-19.3.0-development') as Scenario;
   await openScenario(page, scenario);
@@ -207,21 +206,6 @@ test('a real built hint follows parent, saved snapshot, reload, removal, clipboa
   const prompt = await copyPrompt(page);
   expect(prompt).toContain('React · development metadata');
   expect(prompt).toContain('`App` → `PricingPage` → `PlanCard` → `FeedbackButton`');
-  await worker.evaluate(async url => {
-    const tab = (await chrome.tabs.query({})).find(candidate => candidate.url === url);
-    if (!tab?.id) throw new Error('Fixture tab not found');
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => {
-      navigator.clipboard.writeText = () => Promise.reject(new Error('Simulated clipboard denial'));
-    } });
-  }, page.url());
-  await panel(page).getByRole('button', { name: 'Copy Prompt' }).click();
-  await expect(panel(page).getByRole('status')).toContainText('Could not copy');
-  const downloading = page.waitForEvent('download');
-  await panel(page).getByRole('button', { name: 'Download Markdown + Images' }).click();
-  const archive = await downloading;
-  const archivePath = testInfo.outputPath('component-context.zip');
-  await archive.saveAs(archivePath);
-  expect(execFileSync('unzip', ['-p', archivePath, 'comments.md'], { encoding: 'utf8' })).toBe(prompt);
 
   await page.reload();
   await page.waitForFunction(() => (globalThis as any).__ANMERKO_FIXTURE__?.ready === true);

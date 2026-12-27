@@ -10,7 +10,7 @@ anmerko is a browser extension that turns website comments and screenshots into 
 1. [Review installation options](/docs/install/) for your browser, or [try the demo](/).
 2. Open the website you want to review and activate anmerko from your browser's toolbar or Extensions menu.
 3. Choose **Select Element**, click an element, write your feedback, and choose **Save**. You can also add a page-wide comment with **New Global Comment** or capture a region with **Take Screenshot**.
-4. Choose **This page** or **All pages** (**All pages** is the default), then use **Copy Prompt**, **Download Markdown + Images**, or — with the optional local bridge — **Send to Agent**.
+4. Choose **This page** or **All pages** (**All pages** is the default), then use **Send to Agent** — or its arrow menu for **Copy Prompt** and deletion — **Download Markdown + Images**, or the optional **Chat** tab with a local bridge.
 5. Give the prompt to your AI agent. For screenshot feedback, attach the exported image files listed in the prompt; **Send to Agent** sends the prompt text only.
 6. Review the agent's changes and repeat the process for anything that still needs attention.
 
